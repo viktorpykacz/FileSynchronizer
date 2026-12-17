@@ -1,22 +1,61 @@
-# CLAUDE.md - FileSynchronizer Instructions
+# CLAUDE.md
 
-## Project Context
-- **Name**: FileSynchronizer
-- **Type**: .NET 9 Desktop Application (WPF UI, Core Engine, CLI runner, xUnit tests)
-- **Purpose**: GoodSync-like two-phase synchronization utility (Analyze -> Sync) with USB auto-detection and persistence.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Common Commands
-- Build: `dotnet build`
-- Run Tests: `dotnet test`
-- Run UI: `dotnet run --project src/FileSynchronizer.UI`
-- Run CLI: `dotnet run --project src/FileSynchronizer.Cli`
+## Project
 
-## Architecture & Conventions
-- **Language**: C# 13, .NET 9 (`net9.0-windows`).
-- **File-scoped namespaces**: `namespace FileSynchronizer.<SubNamespace>;`
-- **Nullable Reference Types**: Enabled. Avoid null suppression unless strictly necessary.
-- **Async & Cancellation**: Use `CancellationToken` and `IProgress<T>` for all long-running I/O or sync routines.
-- **File Operations**: Must be atomic (write to temp file, rename) and preserve `CreationTimeUtc` and `LastWriteTimeUtc`.
-- **Hashing**: Use `System.IO.Hashing.XxHash64` for file checksum calculation.
-- **UI Architecture**: MVVM pattern with `ObservableObject` and `RelayCommand`. UI changes from background threads must be dispatched via `Application.Current.Dispatcher`.
-- **Tests**: Located in `tests/FileSynchronizer.Core.Tests`. Must use temporary test directories and clean up properly.
+FileSynchronizer — a GoodSync-style, Windows-only (.NET 9, `net9.0-windows`, C# 13) sync/backup tool between local folders and USB drives. Two-phase model: **Analyze** (dry-run diff → `SyncPlan`) then **Execute**. User-facing strings, status messages and comments in UI/CLI are in **Polish** — keep new user-facing text in Polish.
+
+Projects: `src/FileSynchronizer.Core` (all logic, no WPF), `src/FileSynchronizer.UI` (WPF, MVVM), `src/FileSynchronizer.Cli` (interactive menu console runner with a temp-folder demo), `tests/FileSynchronizer.Core.Tests` (xUnit, Core only).
+
+## Commands
+
+```powershell
+dotnet build
+dotnet test
+dotnet test --filter "FullyQualifiedName~SyncEngineTests"          # one class
+dotnet test --filter "FullyQualifiedName~SyncEngineTests.<Method>"  # one test
+dotnet run --project src/FileSynchronizer.UI    # also: Uruchom_FileSynchronizer.bat
+dotnet run --project src/FileSynchronizer.Cli
+```
+
+No linter/formatter is configured. If the UI is running, `dotnet build` of the UI project fails on locked output files — close the app first.
+
+## Working with Antigravity CLI (Gemini)
+Claude leads; well-specified tasks (new tests, a pure Core class, repetitive edits across files, reading large files) can be delegated with `node tools/zlec-gemini.mjs --zadanie <id> --opis tools/zlecenia/<id>.md --pliki "<allowed files>"`. It runs `agy` in its own worktree (`%USERPROFILE%\.agy-worktrees\FileSynchronizer\<id>`) on branch `agy/<id>`, runs `dotnet restore` there first, then itself checks the changed files against the list, builds, runs `dotnet test` (parsed from `.trx`) and commits on that branch. Worktrees see only committed code, so commit before delegating. Only Claude merges to `main`, after reading `git diff main...agy/<id>`; clean up with `--zadanie <id> --sprzataj`. The script refuses to delegate agent instructions, `tools/`, `.sln`/`.csproj`, `*.xaml`, `Engine/SyncEngine.cs`, `State/` and `MainViewModel.cs`. Task state lives in `docs/plany/` (`[ ]`/`[~]`/`[?]`/`[x]`). Rules: `docs/orkiestracja.md`.
+
+## Architecture
+
+**Composition.** There is no DI container. Both entry points wire the same object graph by hand: `UsbDeviceWatcher` → `JsonSyncStateStore` → `JobManager` → `SyncEngine(usbWatcher, stateStore)` → `UsbAutoSyncService(usbWatcher, jobManager, syncEngine)`. In the UI this happens in the `MainViewModel` constructor; in the CLI at the top of `Program.cs`. A new Core service must be wired in both places.
+
+**Persistence** (all under `%AppData%\FileSynchronizer\`):
+- `jobs.json` — list of `SyncJob` (via `JobManager`, in-memory list guarded by a lock, saved atomically via `.tmp` + move).
+- `snapshots\{jobId}.json` — `SyncStateSnapshot` per job (via `JsonSyncStateStore`). The snapshot is the "last known synced state" and is what makes two-way sync possible.
+- `app.log`, `app_startup.log` — UI diagnostics (UI uses a custom `Program.Main` as `StartupObject`, not `App.xaml` StartupUri).
+
+Both stores write via `.tmp` + `File.Move(overwrite: true)` behind a `SemaphoreSlim` (saves happen concurrently from UI edits and auto-sync). A corrupt `jobs.json` is copied to `jobs.json.corrupt-<timestamp>` and treated as empty; a corrupt snapshot is treated as missing; snapshot save failures after sync are swallowed. After deserialization `JsonSyncStateStore` re-wraps `Entries` in an `OrdinalIgnoreCase` dictionary (System.Text.Json drops the comparer).
+
+**USB path abstraction.** `SyncJob.LeftPath/RightPath` may be a normal path or a dynamic `usb://SERIAL:<volserial>/sub/dir` / `usb://LABEL:<label>/sub/dir` URI. `UsbPathResolver.ResolvePath` maps these to the current drive letter using `IUsbDeviceWatcher.GetConnectedDrives()`; serial comparison ignores dashes. Resolution happens at the start of `AnalyzeAsync`, and the resolved roots are stored on the `SyncPlan` (`ResolvedLeftPath/ResolvedRightPath`) — `ExecuteAsync` uses those, not the job paths.
+
+**Sync engine (`Core/Engine/SyncEngine.cs`).**
+- `AnalyzeAsync`: scan both sides with `FileScanner` (glob exclude/include via `PatternMatcher`; folder patterns like `.git/*` also match nested folders; `*.synctmp_*` leftovers are always skipped; keys are relative paths, case-insensitive), load snapshot, then per path decide a `SyncActionType`.
+  - The snapshot stores the job's configured `LeftPath/RightPath`; if they differ from the job's current paths the snapshot is ignored (legacy snapshots without paths are accepted).
+  - Two-way safety: if one side scans completely empty while the snapshot says files existed there, the snapshot is ignored and a message is added to `SyncPlan.Warnings` — an empty/foreign pendrive must never propagate as mass deletion.
+  - `OneWayBackup`: Left is truth; orphans on Right deleted only if `DeleteOrphanFilesOnTarget`.
+  - `TwoWaySync`: the union of paths includes snapshot entries; "changed" = differs from the snapshot entry (size or mtime beyond tolerance); deletions are detected via `ExistedOnLeft/ExistedOnRight` in the snapshot; both-changed or no-history-and-different go through `ResolveConflict` using `ConflictResolutionPolicy`.
+  - `ConflictResolutionPolicy.KeepBoth` exists in the enum but is **not implemented** — it yields `Conflict`. The UI exposes neither `ConflictPolicy` nor `CompareMethod` (always `Manual` / `SizeAndDate` unless edited in `jobs.json`).
+- File equality (`CompareMethod`): size first, then mtime with a **2-second tolerance** (FAT/exFAT on USB sticks), hashing with xxHash64 (`FileHasher`) only for `HashOnly` or when the date differs under `SizeAndDateWithHashFallback`. Hashes are cached on `FileMetadata.Hash`.
+- `ExecuteAsync`: serialized by a `SemaphoreSlim` (UI and auto-sync share one engine); runs only `RequiresAction` items; per-item exceptions are recorded on the item (`Status=Failed`, `ErrorMessage`) and don't abort the run. Copy goes to `<target>.synctmp_<guid>` when `UseSafeAtomicCopy`, timestamps copied, then `File.Move(overwrite: true)`. The snapshot is rebuilt in a `finally` (also on cancellation) by `BuildSnapshotEntry`: completed copies record the **copy source's** metadata, completed deletes drop the entry, `InSync` records real per-side existence, and everything not synchronized (conflicts, failures, cancelled) **carries over its previous entry from `SyncPlan.BaselineEntries`** — otherwise an unresolved conflict would look like a one-sided change next run and be silently overwritten/deleted. `job.LastSyncTimeUtc/LastSyncStatus` are mutated — callers must persist the job via `JobManager` themselves.
+
+**Auto-sync.** `UsbDeviceWatcher` uses WMI `__InstanceCreationEvent/__InstanceDeletionEvent` on `Win32_LogicalDisk` (initialized on a background task) and raises `DriveConnected/DriveDisconnected` on non-UI threads. `UsbAutoSyncService` serializes runs with a `SemaphoreSlim(1,1)`, matches enabled jobs with `AutoSyncOnUsbConnect` by `TargetUsbVolumeSerial`, `TargetUsbVolumeLabel` or by their `usb://` paths, then runs Analyze+Execute and raises `AutoSyncStarted/Completed/Failed`. UI handlers for these and for watcher events must marshal to the Dispatcher (`MainViewModel` has a helper around `Application.Current.Dispatcher.Invoke`).
+
+**UI.** Every persisted `JobViewModel` property change is auto-saved by `MainViewModel.OnJobPropertyChanged` (there is no Save button; `SaveJobCommand` is unbound); changing paths/direction/orphan-deletion clears the current plan. A plan is executed with the job matching `SyncPlan.JobId`, can be executed only once (`_planExecuted`), and an analysis result is discarded if `_planGeneration` changed meanwhile. Hand-written MVVM (`Common/ObservableObject.SetField`, `Common/RelayCommands.cs`, value converters in `Common/Converters.cs`); styles/dark theme in `App.xaml`. `MainViewModel` is the hub (jobs, drives, plan grid, progress); `JobViewModel`/`SyncItemViewModel`/`DriveItemViewModel` wrap Core models. Tray icon is a raw `Shell_NotifyIcon` P/Invoke (`Services/TrayIconService.cs`), not WinForms `NotifyIcon`.
+
+## Conventions
+
+- File-scoped namespaces; nullable enabled — avoid `!`.
+- Keep `FileSynchronizer.Core` free of WPF references (it is the only project under test).
+- Long-running Core APIs take `IProgress<SyncProgressReport>?` and `CancellationToken ct = default`.
+- Any file write must be atomic (temp file + move) and preserve `CreationTimeUtc`/`LastWriteTimeUtc`; checksums use `System.IO.Hashing.XxHash64`.
+- Tests: xUnit, each test class creates a unique `%TEMP%\FileSyncTests_<guid>` tree and deletes it in `Dispose()`. Use `MockUsbDeviceWatcher` (defined in `SyncEngineTests.cs`) and a `JsonSyncStateStore` pointed at the temp dir — never the real `%AppData%` stores.
+- `.cursorrules`, `.github/copilot-instructions.md` and `AGENTS.md` mirror these rules; keep them consistent if conventions change.
