@@ -184,6 +184,7 @@
                             <RowDefinition Height="Auto" /> <!-- Name & Direction Toggle -->
                             <RowDefinition Height="Auto" /> <!-- Paths Selection -->
                             <RowDefinition Height="Auto" /> <!-- USB Auto-sync Settings -->
+                            <RowDefinition Height="Auto" /> <!-- Advanced settings -->
                         </Grid.RowDefinitions>
 
                         <!-- Job Title & Direction & Delete Button -->
@@ -261,10 +262,47 @@
                             <CheckBox IsChecked="{Binding SelectedJob.DeleteOrphanFilesOnTarget}" VerticalAlignment="Center" Visibility="{Binding SelectedJob.IsOneWayBackup, Converter={StaticResource BoolToVisConverter}}">
                                 <TextBlock Text="🗑️ Usuwaj z celu pliki skasowane ze źródła (kopia lustrzana)" Foreground="{StaticResource TextSecondary}" FontSize="12" />
                             </CheckBox>
-                            <CheckBox IsChecked="{Binding SelectedJob.UseTrash}" VerticalAlignment="Center" Margin="20,0,0,0" ToolTip="Usunięte i nadpisane pliki trafiają do folderu .sync\Kosz po danej stronie i są kasowane po 30 dniach.">
+                            <CheckBox IsChecked="{Binding SelectedJob.UseTrash}" VerticalAlignment="Center" Margin="20,0,0,0" ToolTip="Usunięte i nadpisane pliki trafiają do folderu .sync\Kosz po danej stronie i są kasowane po ustawionej liczbie dni.">
                                 <TextBlock Text="♻️ Kosz zamiast trwałego usuwania" Foreground="{StaticResource TextSecondary}" FontSize="12" />
                             </CheckBox>
                         </StackPanel>
+
+                        <!-- Advanced settings (persisted on change like the rest of the form) -->
+                        <Expander Grid.Row="3" Margin="0,10,0,0" Foreground="{StaticResource TextSecondary}">
+                            <Expander.Header>
+                                <TextBlock Text="⚙️ Ustawienia zaawansowane" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" />
+                            </Expander.Header>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <StackPanel Visibility="{Binding SelectedJob.IsTwoWaySync, Converter={StaticResource BoolToVisConverter}}">
+                                        <TextBlock Text="Gdy plik zmienił się po obu stronach:" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
+                                        <ComboBox ItemsSource="{Binding SelectedJob.ConflictPolicyOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding SelectedJob.ConflictPolicy}" Margin="0,0,0,10" />
+                                    </StackPanel>
+                                    <TextBlock Text="Porównywanie plików:" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding SelectedJob.CompareMethodOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding SelectedJob.CompareMethod}" Margin="0,0,0,10" />
+                                    <CheckBox IsChecked="{Binding SelectedJob.UseSafeAtomicCopy}" Margin="0,0,0,8" ToolTip="Kopiuje do pliku tymczasowego i podmienia dopiero po zapisaniu całości - wyjęcie pendrive'a w trakcie nie uszkodzi istniejącego pliku.">
+                                        <TextBlock Text="Bezpieczne kopiowanie (przez plik tymczasowy)" Foreground="{StaticResource TextSecondary}" FontSize="12" />
+                                    </CheckBox>
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding SelectedJob.UseTrash, Converter={StaticResource BoolToVisConverter}}">
+                                        <TextBlock Text="Przechowuj pliki w koszu przez (dni, 0 = zawsze):" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBox Text="{Binding SelectedJob.TrashRetentionDays}" Width="60" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Wykluczenia (jeden wzorzec w linii, np. *.tmp, .git/*):" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedJob.ExcludePatternsText}" AcceptsReturn="True" TextWrapping="NoWrap" Height="76" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" Margin="0,0,0,8" />
+                                    <TextBlock Text="Tylko te pliki (puste = wszystkie):" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding SelectedJob.IncludePatternsText}" AcceptsReturn="True" TextWrapping="NoWrap" Height="44" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
+                                </StackPanel>
+                            </Grid>
+                        </Expander>
                     </Grid>
                 </Border>
 
@@ -349,8 +387,18 @@
                                   RowBackground="Transparent"
                                   AlternatingRowBackground="#0A0F172A"
                                   BorderThickness="0"
-                                  SelectionMode="Single"
+                                  SelectionMode="Extended"
                                   Foreground="{StaticResource TextPrimary}">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Zachowaj lewą wersję (źródło)" Command="{Binding KeepLeftCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <MenuItem Header="Zachowaj prawą wersję (cel)" Command="{Binding KeepRightCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <MenuItem Header="Zachowaj obie (starsza jako kopia konfliktu)" Command="{Binding KeepBothCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <MenuItem Header="Pomiń w tej synchronizacji" Command="{Binding SkipItemCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    <Separator />
+                                    <MenuItem Header="Przywróć propozycję analizy" Command="{Binding ResetDecisionCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
 
                             <DataGrid.ColumnHeaderStyle>
                                 <Style TargetType="DataGridColumnHeader">

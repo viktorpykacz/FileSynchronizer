@@ -124,6 +124,13 @@ public class MainViewModel : ObservableObject, IDisposable
     public ICommand SyncCommand { get; }
     public ICommand CancelCommand { get; }
 
+    // Plan table context menu - parameter: the grid's SelectedItems.
+    public ICommand KeepLeftCommand { get; }
+    public ICommand KeepRightCommand { get; }
+    public ICommand KeepBothCommand { get; }
+    public ICommand SkipItemCommand { get; }
+    public ICommand ResetDecisionCommand { get; }
+
     public MainViewModel()
     {
         _usbWatcher = new UsbDeviceWatcher();
@@ -143,6 +150,11 @@ public class MainViewModel : ObservableObject, IDisposable
         AnalyzeCommand = new AsyncRelayCommand(AnalyzeSelectedJobAsync, () => CanAnalyze);
         SyncCommand = new AsyncRelayCommand(ExecuteSyncAsync, () => CanSync);
         CancelCommand = new RelayCommand(CancelOperation, () => _isBusy);
+        KeepLeftCommand = CreateDecisionCommand(UserDecision.KeepLeft);
+        KeepRightCommand = CreateDecisionCommand(UserDecision.KeepRight);
+        KeepBothCommand = CreateDecisionCommand(UserDecision.KeepBoth);
+        SkipItemCommand = CreateDecisionCommand(UserDecision.Skip);
+        ResetDecisionCommand = CreateDecisionCommand(UserDecision.Reset);
 
         // Setup USB events
         _usbWatcher.DriveConnected += (s, d) => RunOnUiThread(() =>
@@ -258,6 +270,11 @@ public class MainViewModel : ObservableObject, IDisposable
             case nameof(JobViewModel.Direction):
             case nameof(JobViewModel.DeleteOrphanFilesOnTarget):
             case nameof(JobViewModel.UseTrash): // changes the free-space check of the plan
+            case nameof(JobViewModel.UseSafeAtomicCopy):
+            case nameof(JobViewModel.ConflictPolicy):
+            case nameof(JobViewModel.CompareMethod):
+            case nameof(JobViewModel.ExcludePatternsText):
+            case nameof(JobViewModel.IncludePatternsText):
                 if (vm == SelectedJob)
                 {
                     _planGeneration++;
@@ -270,6 +287,7 @@ public class MainViewModel : ObservableObject, IDisposable
             case nameof(JobViewModel.AutoSyncOnUsbConnect):
             case nameof(JobViewModel.TargetUsbVolumeSerial):
             case nameof(JobViewModel.TargetUsbVolumeLabel):
+            case nameof(JobViewModel.TrashRetentionDays):
                 break;
 
             default:
@@ -415,6 +433,34 @@ public class MainViewModel : ObservableObject, IDisposable
         ClearPlan();
         SelectedJob.RefreshDisplays(_usbWatcher.GetConnectedDrives());
         StatusMessage = $"Przypisano pendrive '{driveVm.DisplayName}' jako folder docelowy.";
+    }
+
+    private RelayCommand CreateDecisionCommand(UserDecision decision) => new(
+        p => ApplyDecision(p, decision),
+        p => _currentPlan != null && !_planExecuted && !_isBusy &&
+             SelectedPlanItems(p).Any(vm => SyncPlanDecisions.CanApply(vm.Model, decision)));
+
+    private static IEnumerable<SyncItemViewModel> SelectedPlanItems(object? parameter) =>
+        parameter is System.Collections.IList list ? list.OfType<SyncItemViewModel>().ToList() : Enumerable.Empty<SyncItemViewModel>();
+
+    /// <summary>User decision from the plan table, applied to every selected row it fits (the others are left alone).</summary>
+    private void ApplyDecision(object? parameter, UserDecision decision)
+    {
+        var plan = _currentPlan;
+        if (plan == null || _planExecuted || _isBusy) return;
+
+        int changed = 0;
+        foreach (var vm in SelectedPlanItems(parameter))
+        {
+            if (SyncPlanDecisions.Apply(plan, vm.Model, decision))
+            {
+                vm.RefreshAction();
+                changed++;
+            }
+        }
+
+        RefreshPlanMetrics();
+        StatusMessage = $"✏️ Zmieniono akcję dla {changed} plików. Do wykonania: {plan.ActionRequiredCount}, konflikty: {plan.ConflictCount}.";
     }
 
     private void ClearPlan()

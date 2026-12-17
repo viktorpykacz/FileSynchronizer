@@ -2,7 +2,7 @@
 
 Status: plan, 2026-12-17. Poprawki z przeglądu (12 błędów, m.in. utrata danych przy konfliktach w trybie 2-kierunkowym) są zrobione w katalogu roboczym i czekają na commit; to jest **warunek startu** dla zleceń Gemini (worktree widzi tylko zatwierdzony kod).
 
-Stan 2026-12-17: zrobione A1, A2, A3, A4, B2, B5, C1, C2, C3, C4, C5 (153 testy od Gemini; 212 testów łącznie).
+Stan 2026-12-17: zrobione A1, A2, A3, A4, B1, B2, B3, B5, C1, C2, C3, C4, C5, C7 (153 testy od Gemini; 220 testów łącznie).
 
 Stany: `[ ]` do zrobienia, `[~]` w trakcie (gałąź), `[?]` czeka na odbiór, `[x]` przyjęte na `main`. Wykonawca: **C** = Claude, **G** = Gemini (`tools/zlec-gemini.mjs`, zasady w `docs/orkiestracja.md`).
 
@@ -22,9 +22,9 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 
 | # | Stan | Wyk. | Zadanie | Pliki |
 |---|---|---|---|---|
-| B1 | [ ] | C | **Rozwiązywanie konfliktów w tabeli**: menu kontekstowe wiersza „Zachowaj lewą / prawą / pomiń” (ustawia `SyncItem.Action`), też zbiorczo dla zaznaczonych. Dziś konflikt można rozwiązać tylko ręcznie w Eksploratorze. | `MainWindow.xaml`, `SyncItemViewModel.cs`, `MainViewModel.cs` |
+| B1 | [x] | C | **Rozwiązywanie konfliktów w tabeli**: menu kontekstowe wiersza „Zachowaj lewą / prawą / pomiń” (ustawia `SyncItem.Action`), też zbiorczo dla zaznaczonych. Dziś konflikt można rozwiązać tylko ręcznie w Eksploratorze. | `MainWindow.xaml`, `SyncItemViewModel.cs`, `MainViewModel.cs` |
 | B2 | [x] | C | **Polityka `KeepBoth`**: przegrywająca wersja zapisana jako `nazwa (konflikt 2026-12-17 1430).ext` obok, obie strony dostają obie wersje. | `Engine/SyncEngine.cs`, `Models/SyncEnums.cs`, testy |
-| B3 | [ ] | C | **Ustawienia zadania w UI**: polityka konfliktów, metoda porównania, lista wykluczeń/włączeń (edytowalna lista), bezpieczna kopia. Dziś dostępne tylko przez edycję `jobs.json`. | `MainWindow.xaml`, `JobViewModel.cs` |
+| B3 | [x] | C | **Ustawienia zadania w UI**: polityka konfliktów, metoda porównania, lista wykluczeń/włączeń (edytowalna lista), bezpieczna kopia. Dziś dostępne tylko przez edycję `jobs.json`. | `MainWindow.xaml`, `JobViewModel.cs` |
 | B4 | [ ] | C | **Puste foldery**: tworzenie po drugiej stronie i usuwanie folderów, które opustoszały po synchronizacji. | `Engine/FileScanner.cs`, `Engine/SyncEngine.cs`, testy |
 | B5 | [x] | G | **CLI bez interakcji** do Harmonogramu zadań Windows: `FileSynchronizer.Cli --run "<nazwa lub id>" [--yes] [--dry-run]`, kod wyjścia 0/1/2 (ok / błędy / konflikty). Parser argumentów jako osobna czysta klasa w Core + testy. | `Core/Services/CliArguments.cs` (nowy), `Cli/Program.cs`, `tests/.../CliArgumentsTests.cs` |
 | B6 | [ ] | C | Filtr tabeli planu: „tylko akcje”, „tylko konflikty”, wyszukiwanie po ścieżce. | `MainWindow.xaml`, `MainViewModel.cs` |
@@ -41,7 +41,7 @@ Tu jest najwięcej pracy dla Gemini: dużo pisania według istniejącego wzoru, 
 | C4 | [x] | C→G | **Logowanie zamiast pustych `catch`**: Claude dodaje mały interfejs logowania w Core i podpina go w UI (`App.Log`) i CLI; Gemini według wzoru zamienia ~15 pustych `catch { }` w Core na wpis do logu. | C: `Core/Diagnostics/SyncLog.cs`, UI/CLI, `SyncEngine.cs`, `State/`; G: `UsbDeviceWatcher`, `UsbPathResolver`, `FileScanner`, `SyncTrash`, `JobManager` (`tools/zlecenia/C4.md`) |
 | C5 | [x] | G | Jedna funkcja `FormatBytes` w Core (`Models/ByteFormatter.cs`) zamiast trzech kopii; poprawka zakresu (> 1024 TB). | G: `Models/ByteFormatter.cs`, `DriveDeviceInfo.cs`, `Common/Converters.cs`, test; C: `Cli/Program.cs`, `MainViewModel.cs` po odbiorze |
 | C6 | [ ] | C | Wspólna kompozycja serwisów (`SyncServices.Create()` w Core) zamiast ręcznego składania w `MainViewModel` i `Cli/Program.cs`. | Core, `MainViewModel.cs`, `Cli/Program.cs` |
-| C7 | [ ] | C | GitHub Actions: `dotnet build` + `dotnet test` na `windows-latest` dla PR i `main`. | `.github/workflows/ci.yml` |
+| C7 | [x] | C | GitHub Actions: `dotnet build` + `dotnet test` na `windows-latest` dla PR i `main`. | `.github/workflows/ci.yml` |
 | C8 | [ ] | C | Wydajność dużych folderów: hashowanie równoległe (ograniczone do 2–4 wątków, osobno na dysk), progres skanowania co N plików zamiast co folder. | `Engine/…` |
 
 ## Etap D: dokumentacja

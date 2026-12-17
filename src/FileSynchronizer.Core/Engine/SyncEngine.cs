@@ -191,7 +191,7 @@ public class SyncEngine : ISyncEngine
             }
         }
 
-        AssignConflictCopyPaths(items, leftPath, rightPath, DateTime.Now);
+        ConflictCopyNames.Assign(items.Where(i => i.Action == SyncActionType.KeepBoth).ToList(), items, leftPath, rightPath, DateTime.Now);
 
         var deletionReason = GetMassDeletionReason(items, leftFiles.Count, rightFiles.Count);
         if (deletionReason != null)
@@ -523,45 +523,6 @@ public class SyncEngine : ISyncEngine
                 item.Action = SyncActionType.Conflict;
                 item.StatusDescription = $"{reason} (Wymaga decyzji użytkownika)";
                 break;
-        }
-    }
-
-    /// <summary>
-    /// "dir/name (konflikt 2026-12-17 1430).ext" for every KeepBoth item - unique among scanned paths and files on disk
-    /// (excluded files are not scanned but must not be overwritten either).
-    /// </summary>
-    private static void AssignConflictCopyPaths(List<SyncItem> items, string leftPath, string rightPath, DateTime nowLocal)
-    {
-        var keepBoth = items.Where(i => i.Action == SyncActionType.KeepBoth).ToList();
-        if (keepBoth.Count == 0)
-        {
-            return;
-        }
-
-        var taken = new HashSet<string>(items.Select(i => i.RelativePath), StringComparer.OrdinalIgnoreCase);
-        var stamp = nowLocal.ToString("yyyy-MM-dd HHmm", System.Globalization.CultureInfo.InvariantCulture);
-
-        foreach (var item in keepBoth)
-        {
-            var slash = item.RelativePath.LastIndexOf('/');
-            var dir = slash >= 0 ? item.RelativePath[..(slash + 1)] : string.Empty;
-            var fileName = item.RelativePath[(slash + 1)..];
-            var name = Path.GetFileNameWithoutExtension(fileName);
-            var ext = Path.GetExtension(fileName);
-
-            for (int n = 1; ; n++)
-            {
-                var suffix = n == 1 ? $" (konflikt {stamp})" : $" (konflikt {stamp} {n})";
-                var candidate = $"{dir}{name}{suffix}{ext}";
-                if (!taken.Contains(candidate) &&
-                    !File.Exists(Path.Combine(leftPath, candidate)) &&
-                    !File.Exists(Path.Combine(rightPath, candidate)))
-                {
-                    taken.Add(candidate);
-                    item.ConflictCopyRelativePath = candidate;
-                    break;
-                }
-            }
         }
     }
 

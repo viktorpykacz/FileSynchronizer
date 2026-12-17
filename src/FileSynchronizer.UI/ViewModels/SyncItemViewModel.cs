@@ -74,7 +74,7 @@ public class SyncItemViewModel : ObservableObject
         SyncActionType.Conflict => "KONFLIKT ⚠️",
         SyncActionType.KeepBoth => "Zachowaj obie 📑",
         SyncActionType.InSync => "Identyczny ✔️",
-        SyncActionType.Skipped => "Pominięty",
+        SyncActionType.Skipped => "Pominięty ⏭️",
         _ => "Błąd"
     };
 
@@ -94,6 +94,17 @@ public class SyncItemViewModel : ObservableObject
     public SyncItemViewModel(SyncItem model)
     {
         Model = model;
+    }
+
+    /// <summary>After a user decision changed the model's action (and description).</summary>
+    public void RefreshAction()
+    {
+        OnPropertyChanged(nameof(Action));
+        OnPropertyChanged(nameof(ActionIcon));
+        OnPropertyChanged(nameof(ActionText));
+        OnPropertyChanged(nameof(RequiresAction));
+        OnPropertyChanged(nameof(IsConflict));
+        OnPropertyChanged(nameof(StatusText));
     }
 
     public void RefreshState()

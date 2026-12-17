@@ -20,6 +20,11 @@ public class SyncItem
     /// <summary>For <see cref="SyncActionType.KeepBoth"/>: where the older version is kept (same folder, both sides).</summary>
     public string? ConflictCopyRelativePath { get; set; }
 
+    /// <summary>What the analysis proposed, kept while a user decision overrides it (null = no override).</summary>
+    public SyncActionType? ProposedAction { get; set; }
+    public string? ProposedDescription { get; set; }
+    public string? ProposedConflictCopyRelativePath { get; set; }
+
     /// <summary>For <see cref="SyncActionType.KeepBoth"/>: the left version is the newer one (ties go to the left).</summary>
     public bool KeepBothLeftIsNewer =>
         LeftFile != null && (RightFile == null || LeftFile.LastModifiedUtc >= RightFile.LastModifiedUtc);

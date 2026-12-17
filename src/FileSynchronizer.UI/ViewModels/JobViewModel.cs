@@ -145,6 +145,117 @@ public class JobViewModel : ObservableObject
         }
     }
 
+    private static readonly EnumOption<ConflictResolutionPolicy>[] AllConflictPolicyOptions =
+    {
+        new EnumOption<ConflictResolutionPolicy>(ConflictResolutionPolicy.Manual, "Pytaj (rozstrzygam w tabeli)"),
+        new EnumOption<ConflictResolutionPolicy>(ConflictResolutionPolicy.NewerWins, "Nowszy plik wygrywa"),
+        new EnumOption<ConflictResolutionPolicy>(ConflictResolutionPolicy.KeepBoth, "Zachowaj obie wersje"),
+        new EnumOption<ConflictResolutionPolicy>(ConflictResolutionPolicy.LeftWins, "Lewa strona (źródło) wygrywa"),
+        new EnumOption<ConflictResolutionPolicy>(ConflictResolutionPolicy.RightWins, "Prawa strona (cel) wygrywa"),
+    };
+
+    private static readonly EnumOption<CompareMethod>[] AllCompareMethodOptions =
+    {
+        new EnumOption<CompareMethod>(CompareMethod.SizeAndDate, "Rozmiar i data (szybko)"),
+        new EnumOption<CompareMethod>(CompareMethod.SizeAndDateWithHashFallback, "Rozmiar i data, przy różnej dacie suma kontrolna"),
+        new EnumOption<CompareMethod>(CompareMethod.HashOnly, "Zawsze suma kontrolna (wolno, najdokładniej)"),
+    };
+
+    // Instance properties: WPF bindings do not resolve static properties through an instance path.
+    public IReadOnlyList<EnumOption<ConflictResolutionPolicy>> ConflictPolicyOptions => AllConflictPolicyOptions;
+    public IReadOnlyList<EnumOption<CompareMethod>> CompareMethodOptions => AllCompareMethodOptions;
+
+    public ConflictResolutionPolicy ConflictPolicy
+    {
+        get => Model.ConflictPolicy;
+        set
+        {
+            if (Model.ConflictPolicy != value)
+            {
+                Model.ConflictPolicy = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public CompareMethod CompareMethod
+    {
+        get => Model.CompareMethod;
+        set
+        {
+            if (Model.CompareMethod != value)
+            {
+                Model.CompareMethod = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool UseSafeAtomicCopy
+    {
+        get => Model.UseSafeAtomicCopy;
+        set
+        {
+            if (Model.UseSafeAtomicCopy != value)
+            {
+                Model.UseSafeAtomicCopy = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>0 = keep the trash forever.</summary>
+    public int TrashRetentionDays
+    {
+        get => Model.TrashRetentionDays;
+        set
+        {
+            value = Math.Max(0, value);
+            if (Model.TrashRetentionDays != value)
+            {
+                Model.TrashRetentionDays = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>One glob pattern per line (edited as text, stored as a list).</summary>
+    public string ExcludePatternsText
+    {
+        get => string.Join(Environment.NewLine, Model.ExcludePatterns);
+        set
+        {
+            var patterns = ParsePatterns(value);
+            if (!patterns.SequenceEqual(Model.ExcludePatterns))
+            {
+                Model.ExcludePatterns = patterns;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public string IncludePatternsText
+    {
+        get => string.Join(Environment.NewLine, Model.IncludePatterns);
+        set
+        {
+            var patterns = ParsePatterns(value);
+            if (!patterns.SequenceEqual(Model.IncludePatterns))
+            {
+                Model.IncludePatterns = patterns;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    private static List<string> ParsePatterns(string? text) =>
+        (text ?? string.Empty)
+            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => p.Trim())
+            .Where(p => p.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     public bool UseTrash
     {
         get => Model.UseTrash;
