@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using FileSynchronizer.Core.Diagnostics;
 
 namespace FileSynchronizer.Core.Engine;
 
@@ -66,9 +67,9 @@ public sealed class SyncTrash
             return;
         }
 
+        var trashRoot = GetTrashRoot(syncRoot);
         try
         {
-            var trashRoot = GetTrashRoot(syncRoot);
             if (!Directory.Exists(trashRoot))
             {
                 return;
@@ -91,11 +92,23 @@ public sealed class SyncTrash
                     }
                     Directory.Delete(runDir, recursive: true);
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (IOException ex)
+                {
+                    SyncLog.Warn($"Nie usunięto starego przebiegu kosza '{runDir}'.", ex);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    SyncLog.Warn($"Nie usunięto starego przebiegu kosza '{runDir}'.", ex);
+                }
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException ex)
+        {
+            SyncLog.Warn($"Nie udało się oczyścić kosza '{trashRoot}'.", ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            SyncLog.Warn($"Nie udało się oczyścić kosza '{trashRoot}'.", ex);
+        }
     }
 }

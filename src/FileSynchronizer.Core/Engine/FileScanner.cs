@@ -1,4 +1,5 @@
 using System.IO;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
 
 namespace FileSynchronizer.Core.Engine;
@@ -41,12 +42,17 @@ public static class FileScanner
             progress?.Report($"Skanowanie: {currentDir.FullName}");
 
             // Enumerate subdirectories safely
+            string? currentSubDirPath = null;
             try
             {
                 foreach (var subDir in currentDir.EnumerateDirectories())
                 {
+                    currentSubDirPath = subDir.FullName;
+
                     // Skip hidden system reparse points
-                    if ((subDir.Attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint)
+                    var attributes = subDir.Attributes;
+                    currentSubDirPath = null;
+                    if ((attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint)
                     {
                         continue;
                     }
@@ -68,17 +74,20 @@ public static class FileScanner
                     }
                 }
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
                 // Skip directories without permission
+                SyncLog.Warn($"Brak dostępu do folderu '{currentSubDirPath ?? currentDir.FullName}' - pominięto.", ex);
                 continue;
             }
-            catch (DirectoryNotFoundException)
+            catch (DirectoryNotFoundException ex)
             {
+                SyncLog.Warn($"Folder '{currentSubDirPath ?? currentDir.FullName}' zniknął w trakcie skanowania - pominięto.", ex);
                 continue;
             }
 
             // Enumerate files safely
+            string? currentFilePath = null;
             try
             {
                 foreach (var file in currentDir.EnumerateFiles())
@@ -105,16 +114,20 @@ public static class FileScanner
                         continue;
                     }
 
+                    currentFilePath = file.FullName;
                     var metadata = FileMetadata.FromFileInfo(file, fileRel);
+                    currentFilePath = null;
                     result[metadata.RelativePath] = metadata;
                 }
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
+                SyncLog.Warn($"Brak dostępu podczas skanowania plików w '{currentFilePath ?? currentDir.FullName}' - pominięto.", ex);
                 continue;
             }
-            catch (FileNotFoundException)
+            catch (FileNotFoundException ex)
             {
+                SyncLog.Warn($"Plik lub folder '{currentFilePath ?? currentDir.FullName}' zniknął w trakcie skanowania - pominięto.", ex);
                 continue;
             }
         }

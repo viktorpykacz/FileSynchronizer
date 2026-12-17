@@ -1,4 +1,5 @@
 using System.IO;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
 
 namespace FileSynchronizer.Core.Devices;
@@ -124,8 +125,9 @@ public static class UsbPathResolver
                 return (true, uri, matchedDrive);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            SyncLog.Warn($"Nie można przekształcić ścieżki '{localPath}' na adres USB.", ex);
         }
 
         return (false, localPath, null);

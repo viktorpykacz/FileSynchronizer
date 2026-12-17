@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
 
 namespace FileSynchronizer.Core.Services;
@@ -112,14 +113,20 @@ public class JobManager : IJobManager
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            SyncLog.Warn($"Nie udało się wczytać listy zadań z '{_configFilePath}' - użyto pustej listy.", ex);
+
             // Corrupt file: keep a copy so the next save does not silently destroy the user's job list.
+            var corruptPath = $"{_configFilePath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}";
             try
             {
-                File.Copy(_configFilePath, $"{_configFilePath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
+                File.Copy(_configFilePath, corruptPath, overwrite: true);
             }
-            catch { }
+            catch (Exception copyEx)
+            {
+                SyncLog.Error($"Nie udało się zapisać kopii uszkodzonego pliku zadań '{corruptPath}'.", copyEx);
+            }
         }
     }
 

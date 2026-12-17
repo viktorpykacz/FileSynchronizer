@@ -2,6 +2,7 @@ using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
 
 namespace FileSynchronizer.Core.Devices;
@@ -24,6 +25,8 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
 
     private readonly object _lock = new();
     private readonly Dictionary<string, DriveDeviceInfo> _activeDrives = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _failedDriveRoots = new(StringComparer.OrdinalIgnoreCase);
+    private bool _driveEnumerationFailed;
     private ManagementEventWatcher? _wmiInsertWatcher;
     private ManagementEventWatcher? _wmiRemoveWatcher;
     private Timer? _pollingTimer;
@@ -94,9 +97,10 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
                         }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
                     // WMI not available; fallback timer is already running
+                    SyncLog.Warn("Nie udało się uruchomić nasłuchu WMI dla dysków - używany jest tryb odpytywania.", ex);
                 }
             });
         }
@@ -119,7 +123,10 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
                 _wmiRemoveWatcher?.Dispose();
                 _wmiRemoveWatcher = null;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SyncLog.Warn("Błąd podczas zatrzymywania nasłuchu WMI dla dysków.", ex);
+            }
 
             _pollingTimer?.Dispose();
             _pollingTimer = null;
@@ -178,7 +185,10 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
                 {
                     DriveConnected?.Invoke(this, drive);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    SyncLog.Warn($"Błąd w obsłudze zdarzenia podłączenia dysku '{drive.RootPath}'.", ex);
+                }
             }
 
             foreach (var rootPath in removedDrives)
@@ -187,45 +197,73 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
                 {
                     DriveDisconnected?.Invoke(this, rootPath);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    SyncLog.Warn($"Błąd w obsłudze zdarzenia odłączenia dysku '{rootPath}'.", ex);
+                }
             }
         }
     }
 
-    private static List<DriveDeviceInfo> GetSystemDrives()
+    private List<DriveDeviceInfo> GetSystemDrives()
     {
         var result = new List<DriveDeviceInfo>();
 
         try
         {
             var drives = DriveInfo.GetDrives();
+            lock (_lock)
+            {
+                _driveEnumerationFailed = false;
+            }
+
             foreach (var drive in drives)
             {
                 // One failing drive (e.g. ejected during enumeration) must not drop all the others:
                 // that would be reported as disconnect + reconnect and trigger spurious auto-syncs.
                 try
                 {
-                    var info = TryCreateDriveInfo(drive);
+                    var info = TryCreateDriveInfo(drive, out bool hadWarning);
                     if (info != null)
                     {
+                        if (!hadWarning)
+                        {
+                            ClearDriveError(drive.Name);
+                        }
                         result.Add(info);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    if (MarkDriveError(drive.Name))
+                    {
+                        SyncLog.Warn($"Nie można odczytać informacji o dysku '{drive.Name}'.", ex);
+                    }
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Ignore drive enumeration errors
+            bool shouldLog;
+            lock (_lock)
+            {
+                shouldLog = !_driveEnumerationFailed;
+                _driveEnumerationFailed = true;
+            }
+
+            if (shouldLog)
+            {
+                SyncLog.Warn("Nie można pobrać listy dysków systemowych.", ex);
+            }
         }
 
         return result;
     }
 
-    private static DriveDeviceInfo? TryCreateDriveInfo(DriveInfo drive)
+    private DriveDeviceInfo? TryCreateDriveInfo(DriveInfo drive, out bool hadWarning)
     {
+        hadWarning = false;
         if (!drive.IsReady)
         {
             return null;
@@ -252,9 +290,14 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Fallback to basic DriveInfo
+            hadWarning = true;
+            if (MarkDriveError(drive.Name))
+            {
+                SyncLog.Warn($"Nie można odczytać szczegółowych informacji woluminu '{drive.Name}' - użyto podstawowych metadanych.", ex);
+            }
         }
 
         return new DriveDeviceInfo
@@ -268,6 +311,22 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
             AvailableFreeSpace = drive.AvailableFreeSpace,
             IsReady = true
         };
+    }
+
+    private bool MarkDriveError(string driveRoot)
+    {
+        lock (_lock)
+        {
+            return _failedDriveRoots.Add(driveRoot);
+        }
+    }
+
+    private void ClearDriveError(string driveRoot)
+    {
+        lock (_lock)
+        {
+            _failedDriveRoots.Remove(driveRoot);
+        }
     }
 
     public void Dispose()
