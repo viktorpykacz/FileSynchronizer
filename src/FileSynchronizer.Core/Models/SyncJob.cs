@@ -105,6 +105,12 @@ public class SyncJob
     public bool UseTrash { get; set; } = true;
 
     /// <summary>
+    /// After copying, the written file is read back and its xxHash64 compared with the source before it replaces the
+    /// target (only with <see cref="UseSafeAtomicCopy"/>). Slower; catches failing USB sticks.
+    /// </summary>
+    public bool VerifyAfterCopy { get; set; }
+
+    /// <summary>
     /// Trash runs older than this many days are removed at the next sync (0 = keep forever).
     /// </summary>
     public int TrashRetentionDays { get; set; } = 30;

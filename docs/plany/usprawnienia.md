@@ -16,7 +16,7 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 | A2 | [x] | C | **Ochrona przed masowym usuwaniem w kopii 1-kierunkowej**: pusty folder źródłowy przy `DeleteOrphanFilesOnTarget` albo plan usuwający > 50% plików celu → ostrzeżenie w `SyncPlan.Warnings`, a w UI/auto-sync wymagane potwierdzenie (auto-sync pomija takie zadanie i powiadamia). | `Engine/SyncEngine.cs`, `Services/UsbAutoSyncService.cs`, `MainViewModel.cs`, testy |
 | A3 | [x] | C | **Kosz zamiast trwałego usuwania**: usuwane i nadpisywane pliki trafiają do `.sync/Kosz/<data>/<ścieżka>` po tej samej stronie (wzorzec `.sync/*` jest już w wykluczeniach), z czyszczeniem po N dniach (ustawienie zadania, domyślnie 30). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs`, testy |
 | A4 | [x] | C | **Sprawdzenie wolnego miejsca** przed wykonaniem (`TotalBytesToTransfer` per strona vs `AvailableFreeSpace`), błąd zamiast zapełnienia pendrive'a w połowie. | `Engine/SyncEngine.cs`, testy |
-| A5 | [ ] | C | Opcjonalna **weryfikacja po skopiowaniu** (xxHash64 źródła vs kopii tymczasowej przed podmianą). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs` |
+| A5 | [x] | C | Opcjonalna **weryfikacja po skopiowaniu** (xxHash64 źródła vs kopii tymczasowej przed podmianą). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs` |
 
 ## Etap B: brakujące funkcje
 

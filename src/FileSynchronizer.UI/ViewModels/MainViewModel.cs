@@ -293,6 +293,7 @@ public class MainViewModel : ObservableObject, IDisposable
             case nameof(JobViewModel.TargetUsbVolumeSerial):
             case nameof(JobViewModel.TargetUsbVolumeLabel):
             case nameof(JobViewModel.TrashRetentionDays):
+            case nameof(JobViewModel.VerifyAfterCopy):
                 break;
 
             default:

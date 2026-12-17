@@ -204,6 +204,19 @@ public class JobViewModel : ObservableObject
         }
     }
 
+    public bool VerifyAfterCopy
+    {
+        get => Model.VerifyAfterCopy;
+        set
+        {
+            if (Model.VerifyAfterCopy != value)
+            {
+                Model.VerifyAfterCopy = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     /// <summary>0 = keep the trash forever.</summary>
     public int TrashRetentionDays
     {

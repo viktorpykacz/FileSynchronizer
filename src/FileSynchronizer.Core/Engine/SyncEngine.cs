@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Hashing;
 using FileSynchronizer.Core.Devices;
 using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
@@ -31,6 +32,9 @@ public class SyncEngine : ISyncEngine
     private const double MassDeletionRatio = 0.5;
 
     private readonly Func<string, long?> _freeSpaceProvider;
+
+    /// <summary>Reads a written copy back for <see cref="SyncJob.VerifyAfterCopy"/> (replaced in tests).</summary>
+    internal Func<string, CancellationToken, Task<string>> VerificationHasher { get; set; } = FileHasher.ComputeXxHash64Async;
 
     /// <summary>Where per-job cross-process locks live (null = no cross-process locking, e.g. in tests).</summary>
     private readonly string? _lockDirectory;
@@ -635,7 +639,9 @@ public class SyncEngine : ISyncEngine
         async Task<long> CopyWithProgressAsync(SyncItem item, string src, string dst, string? trashPath, bool leftToRight)
         {
             var phase = leftToRight ? "Kopiowanie (Lewa ➡️ Prawa)..." : "Kopiowanie (Prawa ➡️ Lewa)...";
-            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, trashPath, bytesInFile =>
+            // Verification needs the temporary file: the target is replaced only when the copy is proven good.
+            var verifier = job.VerifyAfterCopy && job.UseSafeAtomicCopy ? VerificationHasher : null;
+            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, trashPath, verifier, bytesInFile =>
             {
                 var totalNow = totalBytesTransferred + bytesInFile;
                 var elapsedSec = stopwatch.Elapsed.TotalSeconds;
@@ -828,9 +834,11 @@ public class SyncEngine : ISyncEngine
         string targetPath,
         bool useAtomic,
         string? trashPathForExisting,
+        Func<string, CancellationToken, Task<string>>? verifier,
         Action<long> progressCallback,
         CancellationToken ct)
     {
+        var sourceHash = verifier != null ? new XxHash64() : null;
         var srcInfo = new FileInfo(sourcePath);
         if (!srcInfo.Exists)
         {
@@ -879,6 +887,7 @@ public class SyncEngine : ISyncEngine
                 while ((read = await srcStream.ReadAsync(buffer.AsMemory(), ct)) > 0)
                 {
                     await dstStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                    sourceHash?.Append(buffer.AsSpan(0, read));
                     fileTransferred += read;
 
                     // Throttle progress so the UI dispatcher is not flooded (one report per 512 KB otherwise).
@@ -889,9 +898,24 @@ public class SyncEngine : ISyncEngine
                     }
                 }
                 await dstStream.FlushAsync(ct);
+                if (verifier != null)
+                {
+                    dstStream.Flush(flushToDisk: true); // push it to the device before reading it back
+                }
             }
 
             progressCallback(fileTransferred);
+
+            if (verifier != null && sourceHash != null)
+            {
+                var expected = Convert.ToHexString(sourceHash.GetCurrentHash());
+                var actual = await verifier(tempTargetPath, ct);
+                if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException(
+                        $"Weryfikacja kopii nie powiodła się: zapisane dane '{targetPath}' różnią się od źródła (nośnik może być uszkodzony). Poprzednia wersja pliku została zachowana.");
+                }
+            }
 
             // Preserve timestamps
             File.SetCreationTimeUtc(tempTargetPath, srcInfo.CreationTimeUtc);
