@@ -16,11 +16,24 @@ public static class FileScanner
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
+        var (files, _) = await ScanAsync(rootPath, excludePatterns, includePatterns, progress, ct);
+        return files;
+    }
+
+    /// <summary>Files plus every scanned (not excluded) folder below the root, as "a/b" relative paths.</summary>
+    public static async Task<(Dictionary<string, FileMetadata> Files, HashSet<string> Directories)> ScanAsync(
+        string rootPath,
+        IReadOnlyList<string> excludePatterns,
+        IReadOnlyList<string> includePatterns,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
         var result = new Dictionary<string, FileMetadata>(StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (!Directory.Exists(rootPath))
         {
-            return result;
+            return (result, directories);
         }
 
         var rootDir = new DirectoryInfo(rootPath);
@@ -71,6 +84,7 @@ public static class FileScanner
                         !PatternMatcher.MatchesAny(subDir.Name + "/", excludePatterns))
                     {
                         queue.Enqueue(subDir);
+                        directories.Add(subRel);
                     }
                 }
             }
@@ -132,7 +146,7 @@ public static class FileScanner
             }
         }
 
-        return result;
+        return (result, directories);
     }
 
     private static string GetRelativePath(string rootPath, string fullPath)

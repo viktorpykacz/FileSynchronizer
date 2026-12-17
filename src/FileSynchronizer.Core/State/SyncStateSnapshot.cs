@@ -29,4 +29,10 @@ public class SyncStateSnapshot
     public string? RightPath { get; set; }
 
     public Dictionary<string, FileStateEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Folders that existed on both sides after the last run - tells "deleted on one side" from "new on the other"
+    /// for folders, like ExistedOnLeft/Right does for files. Empty for snapshots written by older versions.
+    /// </summary>
+    public List<string> Directories { get; set; } = new();
 }

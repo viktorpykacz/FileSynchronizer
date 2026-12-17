@@ -204,6 +204,19 @@ public class JobViewModel : ObservableObject
         }
     }
 
+    public bool SyncFolders
+    {
+        get => Model.SyncFolders;
+        set
+        {
+            if (Model.SyncFolders != value)
+            {
+                Model.SyncFolders = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public bool VerifyAfterCopy
     {
         get => Model.VerifyAfterCopy;

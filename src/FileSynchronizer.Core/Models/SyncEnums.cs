@@ -133,3 +133,14 @@ public enum ConflictResolutionPolicy
     /// </summary>
     KeepBoth
 }
+
+/// <summary>What happens to a folder that exists on one side only (files are handled by their own items).</summary>
+public enum FolderActionType
+{
+    CreateLeft,
+    CreateRight,
+
+    /// <summary>Removed only if it is empty at execution time (after the file actions).</summary>
+    RemoveLeft,
+    RemoveRight
+}

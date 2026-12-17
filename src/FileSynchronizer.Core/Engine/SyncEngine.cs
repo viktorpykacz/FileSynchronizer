@@ -109,7 +109,7 @@ public class SyncEngine : ISyncEngine
         });
 
         var scanProgress = new Progress<string>(msg => progress?.Report(new SyncProgressReport { Phase = msg }));
-        var leftFiles = await FileScanner.ScanDirectoryAsync(leftPath, job.ExcludePatterns, job.IncludePatterns, scanProgress, ct);
+        var (leftFiles, leftDirs) = await FileScanner.ScanAsync(leftPath, job.ExcludePatterns, job.IncludePatterns, scanProgress, ct);
 
         progress?.Report(new SyncProgressReport
         {
@@ -117,9 +117,7 @@ public class SyncEngine : ISyncEngine
             CurrentItemPath = rightPath
         });
 
-        var rightFiles = Directory.Exists(rightPath)
-            ? await FileScanner.ScanDirectoryAsync(rightPath, job.ExcludePatterns, job.IncludePatterns, scanProgress, ct)
-            : new Dictionary<string, FileMetadata>(StringComparer.OrdinalIgnoreCase);
+        var (rightFiles, rightDirs) = await FileScanner.ScanAsync(rightPath, job.ExcludePatterns, job.IncludePatterns, scanProgress, ct);
 
         // 3. Load snapshot (previous state)
         var warnings = new List<string>();
@@ -131,6 +129,7 @@ public class SyncEngine : ISyncEngine
         }
 
         var snapshotEntries = snapshot?.Entries ?? new Dictionary<string, FileStateEntry>(StringComparer.OrdinalIgnoreCase);
+        var snapshotDirs = new HashSet<string>(snapshot?.Directories ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
 
         if (job.Direction == SyncDirection.TwoWaySync && snapshotEntries.Count > 0)
         {
@@ -141,6 +140,7 @@ public class SyncEngine : ISyncEngine
                 // Safety: an entirely empty side (other / formatted pendrive, missing folder) must not be
                 // interpreted as "user deleted everything" - that would wipe the other side too.
                 snapshotEntries = new Dictionary<string, FileStateEntry>(StringComparer.OrdinalIgnoreCase);
+                snapshotDirs.Clear();
                 warnings.Add(leftWiped
                     ? "Folder źródłowy (Left) jest pusty - pominięto historię synchronizacji, pliki nie zostaną usunięte z prawej strony."
                     : "Folder docelowy (Right) jest pusty - pominięto historię synchronizacji, pliki nie zostaną usunięte z lewej strony.");
@@ -206,6 +206,10 @@ public class SyncEngine : ISyncEngine
 
         ConflictCopyNames.Assign(items.Where(i => i.Action == SyncActionType.KeepBoth).ToList(), items, leftPath, rightPath, DateTime.Now);
 
+        var folderActions = job.SyncFolders
+            ? PlanFolderActions(job, items, leftDirs, rightDirs, snapshotDirs)
+            : new List<FolderAction>();
+
         var deletionReason = GetMassDeletionReason(items, leftFiles.Count, rightFiles.Count);
         if (deletionReason != null)
         {
@@ -220,10 +224,115 @@ public class SyncEngine : ISyncEngine
             ResolvedLeftPath = leftPath,
             ResolvedRightPath = rightPath,
             Items = items,
+            FolderActions = folderActions,
+            ScannedDirectories = new HashSet<string>(leftDirs.Concat(rightDirs), StringComparer.OrdinalIgnoreCase),
             BaselineEntries = snapshotEntries,
             Warnings = warnings,
             DeletionConfirmationReason = deletionReason
         };
+    }
+
+    /// <summary>
+    /// Folders present on one side only. A folder new on one side is created on the other (unless the job uses
+    /// "only these files" patterns - then folders follow the files). A folder deleted on one side (it was on both
+    /// sides last time) or an orphan folder of a mirror backup is removed when no file stays in it; execution
+    /// removes it only if it is really empty then, so user decisions in the plan table cannot lose anything.
+    /// </summary>
+    private static List<FolderAction> PlanFolderActions(
+        SyncJob job, List<SyncItem> items, HashSet<string> leftDirs, HashSet<string> rightDirs, HashSet<string> snapshotDirs)
+    {
+        var actions = new List<FolderAction>();
+        bool createFolders = job.IncludePatterns.Count == 0;
+        var leftKeeps = FoldersWithFilesAfterRun(items, left: true);
+        var rightKeeps = FoldersWithFilesAfterRun(items, left: false);
+
+        foreach (var dir in leftDirs.Where(d => !rightDirs.Contains(d)))
+        {
+            if (job.Direction == SyncDirection.TwoWaySync && snapshotDirs.Contains(dir))
+            {
+                if (!leftKeeps.Contains(dir)) actions.Add(new FolderAction { RelativePath = dir, Action = FolderActionType.RemoveLeft });
+            }
+            else if (createFolders)
+            {
+                actions.Add(new FolderAction { RelativePath = dir, Action = FolderActionType.CreateRight });
+            }
+        }
+
+        foreach (var dir in rightDirs.Where(d => !leftDirs.Contains(d)))
+        {
+            if (job.Direction == SyncDirection.OneWayBackup)
+            {
+                if (job.DeleteOrphanFilesOnTarget && !rightKeeps.Contains(dir))
+                    actions.Add(new FolderAction { RelativePath = dir, Action = FolderActionType.RemoveRight });
+            }
+            else if (snapshotDirs.Contains(dir))
+            {
+                if (!rightKeeps.Contains(dir)) actions.Add(new FolderAction { RelativePath = dir, Action = FolderActionType.RemoveRight });
+            }
+            else if (createFolders)
+            {
+                actions.Add(new FolderAction { RelativePath = dir, Action = FolderActionType.CreateLeft });
+            }
+        }
+
+        return actions.OrderBy(a => a.RelativePath, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Folders (with all their ancestors) that will contain at least one file on the given side after the run.</summary>
+    private static HashSet<string> FoldersWithFilesAfterRun(List<SyncItem> items, bool left)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            bool stays = left
+                ? (item.LeftFile != null && item.Action != SyncActionType.DeleteLeft) || item.Action is SyncActionType.CopyRightToLeft or SyncActionType.KeepBoth
+                : (item.RightFile != null && item.Action != SyncActionType.DeleteRight) || item.Action is SyncActionType.CopyLeftToRight or SyncActionType.KeepBoth;
+            if (!stays) continue;
+
+            for (var slash = item.RelativePath.LastIndexOf('/'); slash > 0; slash = item.RelativePath.LastIndexOf('/', slash - 1))
+            {
+                if (!result.Add(item.RelativePath[..slash])) break; // ancestors already added
+            }
+        }
+        return result;
+    }
+
+    private static void ExecuteFolderActions(SyncPlan plan)
+    {
+        foreach (var action in plan.FolderActions.Where(a => a.Action is FolderActionType.CreateLeft or FolderActionType.CreateRight))
+        {
+            var root = action.Action == FolderActionType.CreateLeft ? plan.ResolvedLeftPath : plan.ResolvedRightPath;
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, action.RelativePath));
+                action.Done = true;
+            }
+            catch (Exception ex)
+            {
+                SyncLog.Warn($"Nie utworzono folderu '{action.RelativePath}' w '{root}'.", ex);
+            }
+        }
+
+        // Deepest first, so a parent can go once its empty children are gone.
+        foreach (var action in plan.FolderActions
+                     .Where(a => a.Action is FolderActionType.RemoveLeft or FolderActionType.RemoveRight)
+                     .OrderByDescending(a => a.RelativePath.Count(c => c == '/')))
+        {
+            var root = action.Action == FolderActionType.RemoveLeft ? plan.ResolvedLeftPath : plan.ResolvedRightPath;
+            var path = Path.Combine(root, action.RelativePath);
+            try
+            {
+                if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+                {
+                    Directory.Delete(path, recursive: false);
+                    action.Done = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                SyncLog.Warn($"Nie usunięto pustego folderu '{path}'.", ex);
+            }
+        }
     }
 
     /// <summary>
@@ -790,6 +899,9 @@ public class SyncEngine : ISyncEngine
                     errors.Add($"[{item.RelativePath}]: {ex.Message}");
                 }
             }
+
+            ct.ThrowIfCancellationRequested();
+            ExecuteFolderActions(plan);
         }
         finally
         {
@@ -965,6 +1077,24 @@ public class SyncEngine : ISyncEngine
                 LeftPath = job.LeftPath,
                 RightPath = job.RightPath
             };
+
+            foreach (var dir in plan.ScannedDirectories.Concat(plan.FolderActions.Select(a => a.RelativePath)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (Directory.Exists(Path.Combine(plan.ResolvedLeftPath, dir)) && Directory.Exists(Path.Combine(plan.ResolvedRightPath, dir)))
+                {
+                    snapshot.Directories.Add(dir);
+                }
+            }
+
+            // A deleted folder that could not be removed on the other side yet (still holds excluded or new files)
+            // stays "known" - otherwise the next run would take it for a new folder and recreate the deleted one.
+            foreach (var pending in plan.FolderActions.Where(a => !a.Done && a.Action is FolderActionType.RemoveLeft or FolderActionType.RemoveRight))
+            {
+                if (!snapshot.Directories.Contains(pending.RelativePath, StringComparer.OrdinalIgnoreCase))
+                {
+                    snapshot.Directories.Add(pending.RelativePath);
+                }
+            }
 
             foreach (var item in plan.Items)
             {

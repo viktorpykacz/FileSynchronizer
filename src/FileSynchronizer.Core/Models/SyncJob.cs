@@ -110,6 +110,9 @@ public class SyncJob
     /// </summary>
     public bool VerifyAfterCopy { get; set; }
 
+    /// <summary>Empty folders are created on the other side and deleted folders removed once empty.</summary>
+    public bool SyncFolders { get; set; } = true;
+
     /// <summary>
     /// Trash runs older than this many days are removed at the next sync (0 = keep forever).
     /// </summary>

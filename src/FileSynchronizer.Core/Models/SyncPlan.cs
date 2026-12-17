@@ -39,6 +39,15 @@ public class SyncPlan
     /// </summary>
     public bool DeletionsConfirmed { get; set; }
 
+    /// <summary>Folders to create / remove after the file actions (empty folders are synchronized too).</summary>
+    public List<FolderAction> FolderActions { get; init; } = new();
+
+    /// <summary>All folders scanned on either side (for the folder history in the snapshot).</summary>
+    public IReadOnlyCollection<string> ScannedDirectories { get; init; } = Array.Empty<string>();
+
+    /// <summary>Anything to execute - file actions or folder actions.</summary>
+    public bool HasWork => ActionRequiredCount > 0 || FolderActions.Count > 0;
+
     public int TotalItemsCount => Items.Count;
     public int ActionRequiredCount => Items.Count(i => i.RequiresAction);
     public int InSyncCount => Items.Count(i => i.Action == SyncActionType.InSync);

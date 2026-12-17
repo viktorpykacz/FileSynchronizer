@@ -292,6 +292,9 @@
                                     <CheckBox IsChecked="{Binding SelectedJob.VerifyAfterCopy}" IsEnabled="{Binding SelectedJob.UseSafeAtomicCopy}" Margin="20,0,0,8" ToolTip="Po skopiowaniu odczytuje zapisany plik i porównuje sumę kontrolną ze źródłem, zanim zastąpi stary plik. Wolniej, ale wykrywa wadliwe pendrive'y. Wymaga bezpiecznego kopiowania.">
                                         <TextBlock Text="Sprawdzaj kopię sumą kontrolną (wolniej)" Foreground="{StaticResource TextSecondary}" FontSize="12" />
                                     </CheckBox>
+                                    <CheckBox IsChecked="{Binding SelectedJob.SyncFolders}" Margin="0,0,0,8" ToolTip="Puste foldery są tworzone po drugiej stronie, a foldery usunięte po jednej stronie - usuwane po drugiej, gdy nie zostanie w nich żaden plik.">
+                                        <TextBlock Text="Synchronizuj też puste foldery" Foreground="{StaticResource TextSecondary}" FontSize="12" />
+                                    </CheckBox>
                                     <StackPanel Orientation="Horizontal" Visibility="{Binding SelectedJob.UseTrash, Converter={StaticResource BoolToVisConverter}}">
                                         <TextBlock Text="Przechowuj pliki w koszu przez (dni, 0 = zawsze):" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                         <TextBox Text="{Binding SelectedJob.TrashRetentionDays}" Width="60" />

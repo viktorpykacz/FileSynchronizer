@@ -180,7 +180,7 @@ static async Task<int> RunNonInteractiveAsync(CliArguments cli, CancellationToke
 
     Console.WriteLine(
         $"Plan synchronizacji '{job.Name}': plików={plan.TotalItemsCount}, akcje={plan.ActionRequiredCount} " +
-        $"(L->R={plan.LeftToRightCount}, R->L={plan.RightToLeftCount}, usuń={plan.DeleteCount}, obie={plan.KeepBothCount}), " +
+        $"(L->R={plan.LeftToRightCount}, R->L={plan.RightToLeftCount}, usuń={plan.DeleteCount}, obie={plan.KeepBothCount}, foldery={plan.FolderActions.Count}), " +
         $"zsynchronizowane={plan.InSyncCount}, konflikty={plan.ConflictCount}, " +
         $"rozmiar={ByteFormatter.Format(plan.TotalBytesToTransfer)}.");
 
@@ -448,10 +448,11 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     Console.WriteLine($"  ✔️ Już zsynchronizowane: {plan.InSyncCount}");
     Console.WriteLine($"  📑 Zachowaj obie:       {plan.KeepBothCount}");
     Console.WriteLine($"  ⚠️ Konflikty:           {plan.ConflictCount}");
+    Console.WriteLine($"  📁 Foldery (utwórz/usuń): {plan.FolderActions.Count}");
     Console.WriteLine($"Rozmiar do przesłania:   {ByteFormatter.Format(plan.TotalBytesToTransfer)}");
     Console.ResetColor();
 
-    if (plan.ActionRequiredCount == 0)
+    if (!plan.HasWork)
     {
         Console.ForegroundColor = ConsoleColor.Green;
         Console.WriteLine("\n✨ Wszystkie pliki są w 100% zsynchronizowane! Brak akcji do wykonania.");

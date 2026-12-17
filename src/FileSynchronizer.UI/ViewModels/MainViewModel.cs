@@ -111,7 +111,7 @@ public class MainViewModel : ObservableObject, IDisposable
     public int PlanInSyncCount => PlanItems.Count(i => i.Action == SyncActionType.InSync);
     public string PlanSizeFormatted => ByteFormatter.Format(_currentPlan?.TotalBytesToTransfer ?? 0);
     public bool HasPlan => _currentPlan != null && PlanItems.Count > 0;
-    public bool CanSync => HasPlan && !_planExecuted && PlanActionsCount > 0 && !_isBusy;
+    public bool CanSync => _currentPlan != null && !_planExecuted && (PlanActionsCount > 0 || _currentPlan?.FolderActions.Count > 0) && !_isBusy;
     public bool CanAnalyze => HasSelectedJob && !_isBusy;
 
     public ICommand AddJobCommand { get; }
@@ -276,6 +276,7 @@ public class MainViewModel : ObservableObject, IDisposable
             case nameof(JobViewModel.DeleteOrphanFilesOnTarget):
             case nameof(JobViewModel.UseTrash): // changes the free-space check of the plan
             case nameof(JobViewModel.UseSafeAtomicCopy):
+            case nameof(JobViewModel.SyncFolders):
             case nameof(JobViewModel.ConflictPolicy):
             case nameof(JobViewModel.CompareMethod):
             case nameof(JobViewModel.ExcludePatternsText):
@@ -545,13 +546,14 @@ public class MainViewModel : ObservableObject, IDisposable
                 CurrentPhase = "Analiza zakończona!";
                 CurrentItemText = string.Empty;
 
-                if (plan.ActionRequiredCount == 0)
+                if (!plan.HasWork)
                 {
                     StatusMessage = "✨ Foldery są w 100% zsynchronizowane. Brak wymaganych akcji.";
                 }
                 else
                 {
-                    StatusMessage = $"🔍 Znaleziono {plan.ActionRequiredCount} plików do zsynchronizowania ({plan.ConflictCount} konfliktów).";
+                    var folders = plan.FolderActions.Count > 0 ? $", {plan.FolderActions.Count} folderów do utworzenia/usunięcia" : "";
+                    StatusMessage = $"🔍 Znaleziono {plan.ActionRequiredCount} plików do zsynchronizowania ({plan.ConflictCount} konfliktów{folders}).";
                 }
 
                 if (plan.Warnings.Count > 0)
