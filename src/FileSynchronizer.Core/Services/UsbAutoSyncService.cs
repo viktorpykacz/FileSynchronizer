@@ -13,6 +13,8 @@ public sealed class UsbAutoSyncService : IUsbAutoSyncService
     private readonly IJobManager _jobManager;
     private readonly ISyncEngine _syncEngine;
     private readonly SemaphoreSlim _syncSemaphore = new(1, 1);
+    private readonly string? _lockDirectory;
+    private CrossProcessLock? _ownerLock;
     private bool _isRunning;
 
     public event EventHandler<UsbAutoSyncEventArgs>? AutoSyncStarted;
@@ -22,20 +24,36 @@ public sealed class UsbAutoSyncService : IUsbAutoSyncService
     public UsbAutoSyncService(
         IUsbDeviceWatcher usbWatcher,
         IJobManager jobManager,
-        ISyncEngine syncEngine)
+        ISyncEngine syncEngine,
+        string? lockDirectory = null)
     {
         _usbWatcher = usbWatcher;
         _jobManager = jobManager;
         _syncEngine = syncEngine;
+        _lockDirectory = lockDirectory;
     }
 
-    public void Start()
-    {
-        if (_isRunning) return;
-        _isRunning = true;
+    public bool IsActive => _isRunning;
 
+    public bool Start()
+    {
+        if (_isRunning) return true;
+
+        // Only one process reacts to USB insertions; the others would just fail on the job lock.
+        if (_lockDirectory != null)
+        {
+            _ownerLock = CrossProcessLock.TryAcquire(_lockDirectory, "autosync");
+            if (_ownerLock == null)
+            {
+                _usbWatcher.Start(); // drive list still updates in this process
+                return false;
+            }
+        }
+
+        _isRunning = true;
         _usbWatcher.DriveConnected += OnDriveConnected;
         _usbWatcher.Start();
+        return true;
     }
 
     public void Stop()
@@ -44,6 +62,8 @@ public sealed class UsbAutoSyncService : IUsbAutoSyncService
         _isRunning = false;
 
         _usbWatcher.DriveConnected -= OnDriveConnected;
+        _ownerLock?.Dispose();
+        _ownerLock = null;
     }
 
     private void OnDriveConnected(object? sender, DriveDeviceInfo drive)

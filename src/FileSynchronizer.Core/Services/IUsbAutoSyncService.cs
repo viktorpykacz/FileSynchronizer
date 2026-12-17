@@ -18,6 +18,13 @@ public interface IUsbAutoSyncService : IDisposable
     event EventHandler<UsbAutoSyncEventArgs>? AutoSyncCompleted;
     event EventHandler<UsbAutoSyncEventArgs>? AutoSyncFailed;
 
-    void Start();
+    /// <summary>True while this process reacts to USB insertions.</summary>
+    bool IsActive { get; }
+
+    /// <summary>
+    /// Starts reacting to USB insertions. Returns false when another FileSynchronizer process already does
+    /// (auto-sync is then off here; the USB watcher still runs).
+    /// </summary>
+    bool Start();
     void Stop();
 }

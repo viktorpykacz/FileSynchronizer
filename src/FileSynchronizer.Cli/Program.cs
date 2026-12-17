@@ -51,12 +51,13 @@ Console.WriteLine("   (Klon mechanizmu GoodSync w technologii .NET)  ");
 Console.WriteLine("=================================================\n");
 Console.ResetColor();
 
-using var usbWatcher = new UsbDeviceWatcher();
-var stateStore = new JsonSyncStateStore();
-var jobManager = new JobManager();
+using var services = SyncServices.Create();
+var usbWatcher = services.UsbWatcher;
+var stateStore = services.StateStore;
+var jobManager = services.JobManager;
 await jobManager.LoadJobsAsync();
-var syncEngine = new SyncEngine(usbWatcher, stateStore);
-using var autoSyncService = new UsbAutoSyncService(usbWatcher, jobManager, syncEngine);
+var syncEngine = services.Engine;
+var autoSyncService = services.AutoSync;
 
 // Start USB Auto-Sync in background
 autoSyncService.AutoSyncStarted += (s, e) =>
@@ -80,7 +81,12 @@ autoSyncService.AutoSyncFailed += (s, e) =>
     Console.ResetColor();
 };
 
-autoSyncService.Start();
+if (!autoSyncService.Start())
+{
+    Console.ForegroundColor = ConsoleColor.DarkYellow;
+    Console.WriteLine("ℹ️ Automatyczna synchronizacja USB działa w innym procesie FileSynchronizer (np. w oknie aplikacji) - tutaj jest wyłączona.");
+    Console.ResetColor();
+}
 
 while (true)
 {
@@ -130,7 +136,9 @@ while (true)
 
 static async Task<int> RunNonInteractiveAsync(CliArguments cli, CancellationToken ct = default)
 {
-    var jobManager = new JobManager();
+    // Same data and cross-process job locks as the UI; auto-sync is not started in this mode.
+    using var services = SyncServices.Create();
+    var jobManager = services.JobManager;
     try
     {
         await jobManager.LoadJobsAsync(ct);
@@ -148,9 +156,7 @@ static async Task<int> RunNonInteractiveAsync(CliArguments cli, CancellationToke
         return CliExitCodes.JobNotFound;
     }
 
-    using var usbWatcher = new UsbDeviceWatcher();
-    var stateStore = new JsonSyncStateStore();
-    var syncEngine = new SyncEngine(usbWatcher, stateStore);
+    var syncEngine = services.Engine;
 
     Console.WriteLine($"Analiza zadania '{job.Name}' ({job.Id})...");
 

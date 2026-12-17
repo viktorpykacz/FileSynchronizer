@@ -3,6 +3,7 @@ using System.IO;
 using FileSynchronizer.Core.Devices;
 using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
+using FileSynchronizer.Core.Services;
 using FileSynchronizer.Core.State;
 
 namespace FileSynchronizer.Core.Engine;
@@ -31,15 +32,23 @@ public class SyncEngine : ISyncEngine
 
     private readonly Func<string, long?> _freeSpaceProvider;
 
+    /// <summary>Where per-job cross-process locks live (null = no cross-process locking, e.g. in tests).</summary>
+    private readonly string? _lockDirectory;
+
     /// <param name="freeSpaceProvider">
     /// Returns free bytes available for the given folder, or null when unknown (check skipped).
     /// Defaults to <see cref="DriveInfo.AvailableFreeSpace"/> of the folder's volume; injected in tests.
     /// </param>
-    public SyncEngine(IUsbDeviceWatcher usbWatcher, ISyncStateStore stateStore, Func<string, long?>? freeSpaceProvider = null)
+    public SyncEngine(
+        IUsbDeviceWatcher usbWatcher,
+        ISyncStateStore stateStore,
+        Func<string, long?>? freeSpaceProvider = null,
+        string? lockDirectory = null)
     {
         _usbWatcher = usbWatcher;
         _stateStore = stateStore;
         _freeSpaceProvider = freeSpaceProvider ?? GetVolumeFreeSpace;
+        _lockDirectory = lockDirectory;
     }
 
     private static long? GetVolumeFreeSpace(string folder)
@@ -586,6 +595,15 @@ public class SyncEngine : ISyncEngine
         await _executeLock.WaitAsync(ct);
         try
         {
+            // ...and never the same job in two processes (UI + CLI, CLI from Task Scheduler): both would
+            // copy over each other and overwrite each other's history.
+            using var jobLock = _lockDirectory == null ? null : CrossProcessLock.TryAcquire(_lockDirectory, $"job-{job.Id:N}");
+            if (_lockDirectory != null && jobLock == null)
+            {
+                throw new InvalidOperationException(
+                    $"Zadanie '{job.Name}' jest właśnie synchronizowane przez inny proces FileSynchronizer (okno aplikacji albo wiersz poleceń). Spróbuj ponownie po jego zakończeniu.");
+            }
+
             return await ExecuteCoreAsync(job, plan, progress, ct);
         }
         finally

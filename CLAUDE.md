@@ -27,7 +27,9 @@ Claude leads; well-specified tasks (new tests, a pure Core class, repetitive edi
 
 ## Architecture
 
-**Composition.** There is no DI container. Both entry points wire the same object graph by hand: `UsbDeviceWatcher` → `JsonSyncStateStore` → `JobManager` → `SyncEngine(usbWatcher, stateStore)` → `UsbAutoSyncService(usbWatcher, jobManager, syncEngine)`. In the UI this happens in the `MainViewModel` constructor; in the CLI at the top of `Program.cs`. A new Core service must be wired in both places.
+**Composition.** There is no DI container. `Core/Services/SyncServices.Create(dataDirectory?)` builds the object graph used by both entry points (UI `MainViewModel` constructor, CLI interactive and `--run`): `UsbDeviceWatcher` → `JsonSyncStateStore` (`<data>/snapshots`) → `JobManager` (`<data>/jobs.json`) → `SyncEngine(..., lockDirectory: <data>/locks)` → `UsbAutoSyncService(..., lockDirectory)`; data dir defaults to `%AppData%\FileSynchronizer`. A new Core service is wired there. Callers start auto-sync themselves.
+
+**Cross-process locks** (`CrossProcessLock`: file opened with `FileShare.None` + `DeleteOnClose`, released by the OS even after a crash; not thread-affine). `ExecuteAsync` takes `locks/job-<id>.lock` and throws `InvalidOperationException` if another process (UI, CLI, Task Scheduler) is running the same job. `UsbAutoSyncService.Start()` returns false (and stays inactive) when another process holds `locks/autosync.lock` — only one process reacts to USB insertions. Engines created without `lockDirectory` (tests) skip cross-process locking.
 
 **Persistence** (all under `%AppData%\FileSynchronizer\`):
 - `jobs.json` — list of `SyncJob` (via `JobManager`, in-memory list guarded by a lock, saved atomically via `.tmp` + move).

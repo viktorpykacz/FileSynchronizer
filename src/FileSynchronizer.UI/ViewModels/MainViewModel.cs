@@ -15,6 +15,7 @@ namespace FileSynchronizer.UI.ViewModels;
 
 public class MainViewModel : ObservableObject, IDisposable
 {
+    private readonly SyncServices _services;
     private readonly IUsbDeviceWatcher _usbWatcher;
     private readonly ISyncStateStore _stateStore;
     private readonly IJobManager _jobManager;
@@ -133,11 +134,12 @@ public class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel()
     {
-        _usbWatcher = new UsbDeviceWatcher();
-        _stateStore = new JsonSyncStateStore();
-        _jobManager = new JobManager();
-        _syncEngine = new SyncEngine(_usbWatcher, _stateStore);
-        _autoSyncService = new UsbAutoSyncService(_usbWatcher, _jobManager, _syncEngine);
+        _services = SyncServices.Create();
+        _usbWatcher = _services.UsbWatcher;
+        _stateStore = _services.StateStore;
+        _jobManager = _services.JobManager;
+        _syncEngine = _services.Engine;
+        _autoSyncService = _services.AutoSync;
 
         AddJobCommand = new RelayCommand(AddNewJob);
         DeleteJobCommand = new RelayCommand(DeleteSelectedJob, () => HasSelectedJob && !_isBusy);
@@ -193,7 +195,10 @@ public class MainViewModel : ObservableObject, IDisposable
             NotificationRequested?.Invoke(this, ("❌ Auto-Sync Błąd", $"Zadanie '{e.Job.Name}' nie powiodło się: {e.ErrorMessage}", true));
         });
 
-        _autoSyncService.Start();
+        if (!_autoSyncService.Start())
+        {
+            StatusMessage = "ℹ️ Automatyczna synchronizacja USB działa w innym procesie FileSynchronizer (wiersz poleceń) - w tym oknie jest wyłączona.";
+        }
         RefreshConnectedDrives();
         _ = InitializeAsync();
     }
@@ -719,8 +724,7 @@ public class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        _autoSyncService.Dispose();
-        _usbWatcher.Dispose();
+        _services.Dispose();
         _cts?.Dispose();
     }
 }
