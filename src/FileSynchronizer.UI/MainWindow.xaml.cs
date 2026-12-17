@@ -61,6 +61,11 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Shows and activates the window (also when hidden in the tray). Called when the user launches the app again.
+    /// </summary>
+    public void BringToFront() => RestoreWindow();
+
     private void RestoreWindow()
     {
         Show();

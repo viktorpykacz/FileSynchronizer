@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using FileSynchronizer.UI.Services;
 
 namespace FileSynchronizer.UI;
 
@@ -10,6 +11,14 @@ public static class Program
     {
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FileSynchronizer");
         var logFile = Path.Combine(appData, "app_startup.log");
+
+        // Only one instance per user session: a second launch just shows the running window.
+        using var instanceGuard = SingleInstanceGuard.TryAcquire();
+        if (instanceGuard == null)
+        {
+            SingleInstanceGuard.SignalRunningInstance();
+            return;
+        }
 
         try
         {
@@ -24,6 +33,9 @@ public static class Program
 
             var mainWindow = new MainWindow();
             File.AppendAllText(logFile, "[4] MainWindow instantiated\n");
+
+            instanceGuard.ActivationRequested += () =>
+                mainWindow.Dispatcher.InvokeAsync(mainWindow.BringToFront);
 
             mainWindow.Show();
             mainWindow.Activate();
