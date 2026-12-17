@@ -2,7 +2,7 @@
 
 Status: plan, 2026-12-17. Poprawki z przeglądu (12 błędów, m.in. utrata danych przy konfliktach w trybie 2-kierunkowym) są zrobione w katalogu roboczym i czekają na commit; to jest **warunek startu** dla zleceń Gemini (worktree widzi tylko zatwierdzony kod).
 
-Stan 2026-12-17: zrobione A1–A6, B1–B7, C1–C8 (237 testów łącznie); zostaje D1.
+Stan 2026-12-17: zrobione A1–A6, B1–B7, C1–C8, D1 — cały plan (237 testów łącznie).
 
 Stany: `[ ]` do zrobienia, `[~]` w trakcie (gałąź), `[?]` czeka na odbiór, `[x]` przyjęte na `main`. Wykonawca: **C** = Claude, **G** = Gemini (`tools/zlec-gemini.mjs`, zasady w `docs/orkiestracja.md`).
 
@@ -48,7 +48,7 @@ Tu jest najwięcej pracy dla Gemini: dużo pisania według istniejącego wzoru, 
 
 | # | Stan | Wyk. | Zadanie | Pliki |
 |---|---|---|---|---|
-| D1 | [ ] | G | README: opis zabezpieczeń (konflikty, pusty pendrive, kosz po A3), CLI `--run` po B5, sekcja „Jak działa historia synchronizacji”. Po zakończeniu A i B. | `README.md` |
+| D1 | [x] | G | README: opis zabezpieczeń (konflikty, pusty pendrive, kosz po A3), CLI `--run` po B5, sekcja „Jak działa historia synchronizacji”. Po zakończeniu A i B. | `README.md` |
 
 ## Kolejność
 1. Commit obecnych poprawek (warunek dla zleceń).
