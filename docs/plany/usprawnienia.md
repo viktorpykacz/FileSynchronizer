@@ -2,7 +2,7 @@
 
 Status: plan, 2026-12-17. Poprawki z przeglądu (12 błędów, m.in. utrata danych przy konfliktach w trybie 2-kierunkowym) są zrobione w katalogu roboczym i czekają na commit; to jest **warunek startu** dla zleceń Gemini (worktree widzi tylko zatwierdzony kod).
 
-Stan 2026-12-17: zrobione A1, A2, C1 (24 testy od Gemini; 56 testów łącznie).
+Stan 2026-12-17: zrobione A1, A2, A4, C1, C2, C3 (81 testów od Gemini; 122 testy łącznie).
 
 Stany: `[ ]` do zrobienia, `[~]` w trakcie (gałąź), `[?]` czeka na odbiór, `[x]` przyjęte na `main`. Wykonawca: **C** = Claude, **G** = Gemini (`tools/zlec-gemini.mjs`, zasady w `docs/orkiestracja.md`).
 
@@ -15,7 +15,7 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 | A6 | [ ] | C | **CLI a auto-sync UI**: CLI też uruchamia `UsbAutoSyncService`, więc CLI i UI razem nadal mogą synchronizować to samo zadanie naraz. Wspólny nazwany mutex „właściciela auto-sync” (CLI bez niego tylko ręczne zadania) albo blokada per zadanie między procesami. | `Cli/Program.cs`, `Services/UsbAutoSyncService.cs` |
 | A2 | [x] | C | **Ochrona przed masowym usuwaniem w kopii 1-kierunkowej**: pusty folder źródłowy przy `DeleteOrphanFilesOnTarget` albo plan usuwający > 50% plików celu → ostrzeżenie w `SyncPlan.Warnings`, a w UI/auto-sync wymagane potwierdzenie (auto-sync pomija takie zadanie i powiadamia). | `Engine/SyncEngine.cs`, `Services/UsbAutoSyncService.cs`, `MainViewModel.cs`, testy |
 | A3 | [ ] | C | **Kosz zamiast trwałego usuwania**: usuwane i nadpisywane pliki trafiają do `.sync/Kosz/<data>/<ścieżka>` po tej samej stronie (wzorzec `.sync/*` jest już w wykluczeniach), z czyszczeniem po N dniach (ustawienie zadania, domyślnie 30). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs`, testy |
-| A4 | [ ] | C | **Sprawdzenie wolnego miejsca** przed wykonaniem (`TotalBytesToTransfer` per strona vs `AvailableFreeSpace`), błąd zamiast zapełnienia pendrive'a w połowie. | `Engine/SyncEngine.cs`, testy |
+| A4 | [x] | C | **Sprawdzenie wolnego miejsca** przed wykonaniem (`TotalBytesToTransfer` per strona vs `AvailableFreeSpace`), błąd zamiast zapełnienia pendrive'a w połowie. | `Engine/SyncEngine.cs`, testy |
 | A5 | [ ] | C | Opcjonalna **weryfikacja po skopiowaniu** (xxHash64 źródła vs kopii tymczasowej przed podmianą). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs` |
 
 ## Etap B: brakujące funkcje
@@ -36,8 +36,8 @@ Tu jest najwięcej pracy dla Gemini: dużo pisania według istniejącego wzoru, 
 | # | Stan | Wyk. | Zadanie | Pliki |
 |---|---|---|---|---|
 | C1 | [x] | G | **Testy polityk konfliktów i metod porównania** (dziś nieprzetestowane). Opis: `tools/zlecenia/C1.md`. | `tests/.../ConflictPolicyTests.cs`, `tests/.../CompareMethodTests.cs` |
-| C2 | [ ] | G | Testy `UsbPathResolver.TryConvertPathToUsbUri` / `GetFriendlyDisplayPath`, `PatternMatcher` (wzorce `**`, `?`, foldery zagnieżdżone, `$RECYCLE.BIN/*`) i `JobManager` (wczytanie, uszkodzony plik → kopia `.corrupt-*`). | nowe pliki w `tests/` |
-| C3 | [ ] | G | Testy wykonania: anulowanie w trakcie (zapisana historia dla skopiowanych), plik tylko do odczytu w celu, brak pozostałości `.synctmp_` po błędzie, zachowanie znaczników czasu. | nowy plik w `tests/` |
+| C2 | [x] | G | Testy `UsbPathResolver.TryConvertPathToUsbUri` / `GetFriendlyDisplayPath`, `PatternMatcher` (wzorce `**`, `?`, foldery zagnieżdżone, `$RECYCLE.BIN/*`) i `JobManager` (wczytanie, uszkodzony plik → kopia `.corrupt-*`). | nowe pliki w `tests/` |
+| C3 | [x] | G | Testy wykonania: anulowanie w trakcie (zapisana historia dla skopiowanych), plik tylko do odczytu w celu, brak pozostałości `.synctmp_` po błędzie, zachowanie znaczników czasu. | nowy plik w `tests/` |
 | C4 | [ ] | C→G | **Logowanie zamiast pustych `catch`**: Claude dodaje mały interfejs logowania w Core i podpina go w UI (`App.Log`) i CLI; Gemini według wzoru zamienia ~15 pustych `catch { }` w Core na wpis do logu. | C: `Core/Diagnostics/ISyncLog.cs`, kompozycja; G: pliki Core bez `SyncEngine.cs`/`State/` |
 | C5 | [ ] | G | Jedna funkcja `FormatBytes` w Core (`Models/ByteFormatter.cs`) zamiast trzech kopii; poprawka zakresu (> 1024 TB). | `DriveDeviceInfo.cs`, `Cli/Program.cs`, `Common/Converters.cs`, nowy plik, test |
 | C6 | [ ] | C | Wspólna kompozycja serwisów (`SyncServices.Create()` w Core) zamiast ręcznego składania w `MainViewModel` i `Cli/Program.cs`. | Core, `MainViewModel.cs`, `Cli/Program.cs` |
