@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Input;
 using FileSynchronizer.Core.Devices;
 using FileSynchronizer.Core.Engine;
@@ -67,6 +68,67 @@ public class MainViewModel : ObservableObject, IDisposable
     public bool IsBusy => _isBusy;
     public bool IsAnalyzing => _isAnalyzing;
     public bool IsSyncing => _isSyncing;
+
+    // ----- Plan table filter (B6): a filter on the default view the DataGrid binds to -----
+
+    private ICollectionView? _planView;
+    private ICollectionView PlanView => _planView ??= CreatePlanView();
+    private PlanFilterMode _planFilter = PlanFilterMode.All;
+    private string _planSearchText = string.Empty;
+
+    public IReadOnlyList<EnumOption<PlanFilterMode>> PlanFilterOptions { get; } = new[]
+    {
+        new EnumOption<PlanFilterMode>(PlanFilterMode.All, "Wszystkie pliki"),
+        new EnumOption<PlanFilterMode>(PlanFilterMode.Changed, "Bez identycznych"),
+        new EnumOption<PlanFilterMode>(PlanFilterMode.Actions, "Tylko do wykonania"),
+        new EnumOption<PlanFilterMode>(PlanFilterMode.Conflicts, "Tylko konflikty"),
+    };
+
+    public PlanFilterMode PlanFilter
+    {
+        get => _planFilter;
+        set
+        {
+            if (SetProperty(ref _planFilter, value)) RefreshPlanFilter();
+        }
+    }
+
+    public string PlanSearchText
+    {
+        get => _planSearchText;
+        set
+        {
+            if (SetProperty(ref _planSearchText, value ?? string.Empty)) RefreshPlanFilter();
+        }
+    }
+
+    public int PlanVisibleCount => PlanView.Cast<object>().Count();
+
+    private ICollectionView CreatePlanView()
+    {
+        var view = CollectionViewSource.GetDefaultView(PlanItems);
+        view.Filter = o => o is SyncItemViewModel vm && MatchesPlanFilter(vm);
+        return view;
+    }
+
+    private bool MatchesPlanFilter(SyncItemViewModel vm)
+    {
+        bool modeOk = _planFilter switch
+        {
+            PlanFilterMode.Changed => vm.Action != SyncActionType.InSync,
+            PlanFilterMode.Actions => vm.RequiresAction,
+            PlanFilterMode.Conflicts => vm.IsConflict,
+            _ => true
+        };
+        return modeOk && (_planSearchText.Length == 0 ||
+                          vm.RelativePath.Contains(_planSearchText.Trim().Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void RefreshPlanFilter()
+    {
+        PlanView.Refresh();
+        OnPropertyChanged(nameof(PlanVisibleCount));
+    }
 
     public string StatusMessage
     {
@@ -467,6 +529,7 @@ public class MainViewModel : ObservableObject, IDisposable
         }
 
         RefreshPlanMetrics();
+        RefreshPlanFilter(); // e.g. resolved conflicts leave the "only conflicts" view
         StatusMessage = $"✏️ Zmieniono akcję dla {changed} plików. Do wykonania: {plan.ActionRequiredCount}, konflikty: {plan.ConflictCount}.";
     }
 
@@ -480,6 +543,7 @@ public class MainViewModel : ObservableObject, IDisposable
 
     private void RefreshPlanMetrics()
     {
+        OnPropertyChanged(nameof(PlanVisibleCount));
         OnPropertyChanged(nameof(PlanTotalCount));
         OnPropertyChanged(nameof(PlanActionsCount));
         OnPropertyChanged(nameof(PlanConflictsCount));

@@ -371,8 +371,31 @@
                 <!-- ===== CARD 3: FILE DIFF SPLIT TABLE ===== -->
                 <Border Grid.Row="2" Background="{StaticResource BgCard}" CornerRadius="10" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" ClipToBounds="True">
                     <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /> <!-- Filter bar -->
+                            <RowDefinition Height="*" />    <!-- Plan table -->
+                        </Grid.RowDefinitions>
+
+                        <!-- Filter bar -->
+                        <Grid Grid.Row="0" Margin="10,8,10,6" Visibility="{Binding HasPlan, Converter={StaticResource BoolToVisConverter}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0" Width="170" ItemsSource="{Binding PlanFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding PlanFilter}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <Grid Grid.Column="1">
+                                <TextBox Text="{Binding PlanSearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Szukaj po ścieżce pliku" />
+                                <TextBlock Text="🔎 Szukaj po ścieżce..." Foreground="{StaticResource TextMuted}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                           Visibility="{Binding PlanSearchText.Length, Converter={StaticResource InverseBoolToVisConverter}}" />
+                            </Grid>
+                            <TextBlock Grid.Column="2" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <Run Text="Pokazano " /><Run Text="{Binding PlanVisibleCount, Mode=OneWay}" /><Run Text=" z " /><Run Text="{Binding PlanTotalCount, Mode=OneWay}" />
+                            </TextBlock>
+                        </Grid>
+
                         <!-- Empty Placeholder View when no items analyzed -->
-                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasPlan, Converter={StaticResource InverseBoolToVisConverter}}">
+                        <StackPanel Grid.RowSpan="2" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasPlan, Converter={StaticResource InverseBoolToVisConverter}}">
                             <TextBlock Text="🔍" FontSize="44" HorizontalAlignment="Center" Margin="0,0,0,10" Opacity="0.6" />
                             <TextBlock Text="Brak przeanalizowanych danych" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" HorizontalAlignment="Center" />
                             <TextBlock Text="Wybierz foldery powyżej i kliknij przycisk '1. ANALIZUJ', aby porównać pliki." FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,16" HorizontalAlignment="Center" />
@@ -380,7 +403,7 @@
                         </StackPanel>
 
                         <!-- DataGrid for File Differences -->
-                        <DataGrid ItemsSource="{Binding PlanItems}"
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding PlanItems}"
                                   Visibility="{Binding HasPlan, Converter={StaticResource BoolToVisConverter}}"
                                   AutoGenerateColumns="False"
                                   CanUserAddRows="False"

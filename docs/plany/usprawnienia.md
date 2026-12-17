@@ -27,7 +27,7 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 | B3 | [x] | C | **Ustawienia zadania w UI**: polityka konfliktów, metoda porównania, lista wykluczeń/włączeń (edytowalna lista), bezpieczna kopia. Dziś dostępne tylko przez edycję `jobs.json`. | `MainWindow.xaml`, `JobViewModel.cs` |
 | B4 | [x] | C | **Puste foldery**: tworzenie po drugiej stronie i usuwanie folderów, które opustoszały po synchronizacji. | `Engine/FileScanner.cs`, `Engine/SyncEngine.cs`, testy |
 | B5 | [x] | G | **CLI bez interakcji** do Harmonogramu zadań Windows: `FileSynchronizer.Cli --run "<nazwa lub id>" [--yes] [--dry-run]`, kod wyjścia 0/1/2 (ok / błędy / konflikty). Parser argumentów jako osobna czysta klasa w Core + testy. | `Core/Services/CliArguments.cs` (nowy), `Cli/Program.cs`, `tests/.../CliArgumentsTests.cs` |
-| B6 | [ ] | C | Filtr tabeli planu: „tylko akcje”, „tylko konflikty”, wyszukiwanie po ścieżce. | `MainWindow.xaml`, `MainViewModel.cs` |
+| B6 | [x] | C | Filtr tabeli planu: „tylko akcje”, „tylko konflikty”, wyszukiwanie po ścieżce. | `MainWindow.xaml`, `MainViewModel.cs` |
 | B7 | [ ] | C | Opcjonalny autostart z Windows zminimalizowany do zasobnika (HKCU\…\Run), przełącznik w UI. | `UI/…` |
 
 ## Etap C: jakość, testy, porządki
