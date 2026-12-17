@@ -12,6 +12,7 @@ public class JobManager : IJobManager
     private readonly string _configFilePath;
     private readonly List<SyncJob> _jobs = new();
     private readonly object _lock = new();
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -107,9 +108,18 @@ public class JobManager : IJobManager
                 }
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch
         {
-            // Ignore load failures or corrupt files
+            // Corrupt file: keep a copy so the next save does not silently destroy the user's job list.
+            try
+            {
+                File.Copy(_configFilePath, $"{_configFilePath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
+            }
+            catch { }
         }
     }
 
@@ -128,15 +138,20 @@ public class JobManager : IJobManager
             snapshot = _jobs.ToList();
         }
 
-        await using (var stream = File.Create(tempFile))
+        // Saves can be triggered concurrently (UI edits, auto-sync) - they share the same temp file.
+        await _saveLock.WaitAsync(ct);
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, ct);
-        }
+            await using (var stream = File.Create(tempFile))
+            {
+                await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, ct);
+            }
 
-        if (File.Exists(_configFilePath))
-        {
-            File.Delete(_configFilePath);
+            File.Move(tempFile, _configFilePath, overwrite: true);
         }
-        File.Move(tempFile, _configFilePath);
+        finally
+        {
+            _saveLock.Release();
+        }
     }
 }

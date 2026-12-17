@@ -10,6 +10,7 @@ namespace FileSynchronizer.Core.State;
 public class JsonSyncStateStore : ISyncStateStore
 {
     private readonly string _storageDirectory;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -41,7 +42,17 @@ public class JsonSyncStateStore : ISyncStateStore
         try
         {
             await using var stream = File.OpenRead(path);
-            return await JsonSerializer.DeserializeAsync<SyncStateSnapshot>(stream, JsonOptions, ct);
+            var snapshot = await JsonSerializer.DeserializeAsync<SyncStateSnapshot>(stream, JsonOptions, ct);
+            if (snapshot != null)
+            {
+                // System.Text.Json replaces the dictionary and drops the case-insensitive comparer.
+                snapshot.Entries = new Dictionary<string, FileStateEntry>(snapshot.Entries ?? new(), StringComparer.OrdinalIgnoreCase);
+            }
+            return snapshot;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -54,16 +65,20 @@ public class JsonSyncStateStore : ISyncStateStore
         var path = GetSnapshotFilePath(snapshot.JobId);
         var tempPath = path + ".tmp";
 
-        await using (var stream = File.Create(tempPath))
+        await _writeLock.WaitAsync(ct);
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, ct);
-        }
+            await using (var stream = File.Create(tempPath))
+            {
+                await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, ct);
+            }
 
-        if (File.Exists(path))
-        {
-            File.Delete(path);
+            File.Move(tempPath, path, overwrite: true);
         }
-        File.Move(tempPath, path);
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     public Task DeleteSnapshotAsync(Guid jobId, CancellationToken ct = default)

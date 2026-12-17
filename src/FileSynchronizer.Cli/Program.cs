@@ -76,7 +76,7 @@ while (true)
             await RunJobInteractiveAsync(jobManager, syncEngine);
             break;
         case "5":
-            await RunDemoTestAsync(syncEngine, usbWatcher);
+            await RunDemoTestAsync(syncEngine, stateStore);
             break;
         case "6":
             ListenUsbEvents(usbWatcher);
@@ -259,6 +259,11 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     }
 
     Console.ForegroundColor = ConsoleColor.Yellow;
+    foreach (var warning in plan.Warnings)
+    {
+        Console.WriteLine($"⚠️ {warning}");
+    }
+
     Console.WriteLine("\n--- PLAN SYNCHRONIZACJI ---");
     Console.WriteLine($"Liczba wszystkich plików: {plan.TotalItemsCount}");
     Console.WriteLine($"Wymagane akcje:          {plan.ActionRequiredCount}");
@@ -330,7 +335,7 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     }
 }
 
-static async Task RunDemoTestAsync(ISyncEngine engine, IUsbDeviceWatcher watcher)
+static async Task RunDemoTestAsync(ISyncEngine engine, ISyncStateStore stateStore)
 {
     var demoBase = Path.Combine(Path.GetTempPath(), "FileSyncDemo_" + Guid.NewGuid().ToString("N"));
     var demoLeft = Path.Combine(demoBase, "Source_PC");
@@ -379,8 +384,9 @@ static async Task RunDemoTestAsync(ISyncEngine engine, IUsbDeviceWatcher watcher
     Console.WriteLine($"   ✔️ Zsynchronizowano przyrostowo ({result2.FilesCopied} plik dodany).");
     Console.ResetColor();
 
-    // Clean up
+    // Clean up (including the demo job's snapshot in %AppData%)
     try { Directory.Delete(demoBase, true); } catch { }
+    await stateStore.DeleteSnapshotAsync(job.Id);
 }
 
 static void ListenUsbEvents(IUsbDeviceWatcher watcher)

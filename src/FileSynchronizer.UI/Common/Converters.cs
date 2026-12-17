@@ -82,7 +82,14 @@ public class BooleanToVisibilityConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        bool b = value is bool flag && flag;
+        // Also accepts numbers (e.g. a count bound to a badge): visible when > 0.
+        bool b = value switch
+        {
+            bool flag => flag,
+            int i => i > 0,
+            long l => l > 0,
+            _ => false
+        };
         if (Invert) b = !b;
         return b ? Visibility.Visible : Visibility.Collapsed;
     }

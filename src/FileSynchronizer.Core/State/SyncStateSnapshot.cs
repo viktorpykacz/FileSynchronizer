@@ -20,5 +20,13 @@ public class SyncStateSnapshot
 {
     public Guid JobId { get; set; }
     public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Job paths (as configured, e.g. usb:// URIs) the snapshot was taken for.
+    /// A snapshot is only valid for the same pair of folders; null for snapshots written by older versions.
+    /// </summary>
+    public string? LeftPath { get; set; }
+    public string? RightPath { get; set; }
+
     public Dictionary<string, FileStateEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }

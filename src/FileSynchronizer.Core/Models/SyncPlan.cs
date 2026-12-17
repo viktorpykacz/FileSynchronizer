@@ -1,3 +1,5 @@
+using FileSynchronizer.Core.State;
+
 namespace FileSynchronizer.Core.Models;
 
 /// <summary>
@@ -10,6 +12,18 @@ public class SyncPlan
     public required string ResolvedLeftPath { get; init; }
     public required string ResolvedRightPath { get; init; }
     public List<SyncItem> Items { get; init; } = new();
+
+    /// <summary>
+    /// Snapshot entries the plan was computed against. Used after execution to carry over
+    /// the last known state of items that were not synchronized (conflicts, failures, cancellation).
+    /// </summary>
+    public IReadOnlyDictionary<string, FileStateEntry> BaselineEntries { get; init; } =
+        new Dictionary<string, FileStateEntry>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Non-fatal warnings produced during analysis (shown to the user).
+    /// </summary>
+    public List<string> Warnings { get; init; } = new();
 
     public int TotalItemsCount => Items.Count;
     public int ActionRequiredCount => Items.Count(i => i.RequiresAction);

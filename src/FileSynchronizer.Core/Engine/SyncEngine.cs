@@ -16,6 +16,13 @@ public class SyncEngine : ISyncEngine
 
     private readonly IUsbDeviceWatcher _usbWatcher;
     private readonly ISyncStateStore _stateStore;
+    private readonly SemaphoreSlim _executeLock = new(1, 1);
+
+    /// <summary>
+    /// Marker in names of temporary files written during atomic copy (always excluded from scanning).
+    /// </summary>
+    public const string TempFileMarker = ".synctmp_";
+    private const int ProgressReportIntervalMs = 100;
 
     public SyncEngine(IUsbDeviceWatcher usbWatcher, ISyncStateStore stateStore)
     {
@@ -72,8 +79,30 @@ public class SyncEngine : ISyncEngine
             : new Dictionary<string, FileMetadata>(StringComparer.OrdinalIgnoreCase);
 
         // 3. Load snapshot (previous state)
+        var warnings = new List<string>();
         var snapshot = await _stateStore.LoadSnapshotAsync(job.Id, ct);
+        if (snapshot != null && !IsSnapshotForJobPaths(snapshot, job))
+        {
+            // Folders were changed since the last run - old history does not describe these folders.
+            snapshot = null;
+        }
+
         var snapshotEntries = snapshot?.Entries ?? new Dictionary<string, FileStateEntry>(StringComparer.OrdinalIgnoreCase);
+
+        if (job.Direction == SyncDirection.TwoWaySync && snapshotEntries.Count > 0)
+        {
+            bool leftWiped = leftFiles.Count == 0 && snapshotEntries.Values.Any(e => e.ExistedOnLeft);
+            bool rightWiped = rightFiles.Count == 0 && snapshotEntries.Values.Any(e => e.ExistedOnRight);
+            if (leftWiped || rightWiped)
+            {
+                // Safety: an entirely empty side (other / formatted pendrive, missing folder) must not be
+                // interpreted as "user deleted everything" - that would wipe the other side too.
+                snapshotEntries = new Dictionary<string, FileStateEntry>(StringComparer.OrdinalIgnoreCase);
+                warnings.Add(leftWiped
+                    ? "Folder źródłowy (Left) jest pusty - pominięto historię synchronizacji, pliki nie zostaną usunięte z prawej strony."
+                    : "Folder docelowy (Right) jest pusty - pominięto historię synchronizacji, pliki nie zostaną usunięte z lewej strony.");
+            }
+        }
 
         // 4. Compare all relative paths
         progress?.Report(new SyncProgressReport
@@ -137,9 +166,28 @@ public class SyncEngine : ISyncEngine
             JobId = job.Id,
             ResolvedLeftPath = leftPath,
             ResolvedRightPath = rightPath,
-            Items = items
+            Items = items,
+            BaselineEntries = snapshotEntries,
+            Warnings = warnings
         };
     }
+
+    private static bool IsSnapshotForJobPaths(SyncStateSnapshot snapshot, SyncJob job)
+    {
+        // Legacy snapshots (no paths stored) are accepted as before.
+        if (snapshot.LeftPath == null && snapshot.RightPath == null)
+        {
+            return true;
+        }
+
+        return PathsEqual(snapshot.LeftPath, job.LeftPath) && PathsEqual(snapshot.RightPath, job.RightPath);
+    }
+
+    private static bool PathsEqual(string? a, string? b) =>
+        string.Equals(NormalizeJobPath(a), NormalizeJobPath(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeJobPath(string? path) =>
+        (path ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
 
     private static async Task AnalyzeOneWayBackupItemAsync(
         SyncJob job,
@@ -319,8 +367,15 @@ public class SyncEngine : ISyncEngine
                 }
                 else
                 {
+                    // Modified on one side, deleted on the other: keep the modified version.
                     item.Action = left != null ? SyncActionType.CopyLeftToRight : SyncActionType.CopyRightToLeft;
+                    item.StatusDescription = $"{reason} (Reguła: zachowano zmodyfikowaną wersję)";
                 }
+                break;
+            case ConflictResolutionPolicy.KeepBoth:
+                // Not implemented yet - never overwrite anything, require user decision.
+                item.Action = SyncActionType.Conflict;
+                item.StatusDescription = $"{reason} (Reguła 'Zachowaj obie' nie jest jeszcze obsługiwana - wymaga decyzji użytkownika)";
                 break;
             case ConflictResolutionPolicy.Manual:
             default:
@@ -374,6 +429,24 @@ public class SyncEngine : ISyncEngine
         IProgress<SyncProgressReport>? progress = null,
         CancellationToken ct = default)
     {
+        // The engine is shared by the UI and the USB auto-sync service - never run two executions at once.
+        await _executeLock.WaitAsync(ct);
+        try
+        {
+            return await ExecuteCoreAsync(job, plan, progress, ct);
+        }
+        finally
+        {
+            _executeLock.Release();
+        }
+    }
+
+    private async Task<SyncResult> ExecuteCoreAsync(
+        SyncJob job,
+        SyncPlan plan,
+        IProgress<SyncProgressReport>? progress,
+        CancellationToken ct)
+    {
         var stopwatch = Stopwatch.StartNew();
         int copiedCount = 0;
         int deletedCount = 0;
@@ -387,124 +460,109 @@ public class SyncEngine : ISyncEngine
         int processedActions = 0;
         long totalBytesToTransfer = plan.TotalBytesToTransfer;
 
-        foreach (var item in actionItems)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            processedActions++;
-            item.Status = ItemSyncStatus.InProgress;
-
-            try
+            foreach (var item in actionItems)
             {
-                switch (item.Action)
+                ct.ThrowIfCancellationRequested();
+                processedActions++;
+                item.Status = ItemSyncStatus.InProgress;
+
+                try
                 {
-                    case SyncActionType.CopyLeftToRight:
+                    switch (item.Action)
                     {
-                        var src = Path.Combine(plan.ResolvedLeftPath, item.RelativePath);
-                        var dst = Path.Combine(plan.ResolvedRightPath, item.RelativePath);
-
-                        var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, (bytesInFile) =>
+                        case SyncActionType.CopyLeftToRight:
+                        case SyncActionType.CopyRightToLeft:
                         {
-                            var totalNow = totalBytesTransferred + bytesInFile;
-                            var elapsedSec = stopwatch.Elapsed.TotalSeconds;
-                            var speed = elapsedSec > 0 ? totalNow / elapsedSec : 0;
+                            bool leftToRight = item.Action == SyncActionType.CopyLeftToRight;
+                            var src = Path.Combine(leftToRight ? plan.ResolvedLeftPath : plan.ResolvedRightPath, item.RelativePath);
+                            var dst = Path.Combine(leftToRight ? plan.ResolvedRightPath : plan.ResolvedLeftPath, item.RelativePath);
+                            var phase = leftToRight ? "Kopiowanie (Lewa ➡️ Prawa)..." : "Kopiowanie (Prawa ➡️ Lewa)...";
+
+                            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, bytesInFile =>
+                            {
+                                var totalNow = totalBytesTransferred + bytesInFile;
+                                var elapsedSec = stopwatch.Elapsed.TotalSeconds;
+                                var speed = elapsedSec > 0 ? totalNow / elapsedSec : 0;
+
+                                progress?.Report(new SyncProgressReport
+                                {
+                                    Phase = phase,
+                                    CurrentItemPath = item.RelativePath,
+                                    ProcessedItems = processedActions,
+                                    TotalItems = totalActions,
+                                    BytesTransferred = totalNow,
+                                    TotalBytes = totalBytesToTransfer,
+                                    BytesPerSecond = speed
+                                });
+                            }, ct);
+
+                            totalBytesTransferred += transferred;
+                            item.BytesTransferred = transferred;
+                            copiedCount++;
+                            item.Status = ItemSyncStatus.Completed;
+                            break;
+                        }
+
+                        case SyncActionType.DeleteRight:
+                        case SyncActionType.DeleteLeft:
+                        {
+                            var root = item.Action == SyncActionType.DeleteRight ? plan.ResolvedRightPath : plan.ResolvedLeftPath;
+                            var target = Path.Combine(root, item.RelativePath);
+                            if (File.Exists(target))
+                            {
+                                ClearReadOnly(target);
+                                File.Delete(target);
+                                deletedCount++;
+                            }
+                            item.Status = ItemSyncStatus.Completed;
 
                             progress?.Report(new SyncProgressReport
                             {
-                                Phase = "Kopiowanie (Lewa ➡️ Prawa)...",
+                                Phase = "Usuwanie...",
                                 CurrentItemPath = item.RelativePath,
                                 ProcessedItems = processedActions,
                                 TotalItems = totalActions,
-                                BytesTransferred = totalNow,
-                                TotalBytes = totalBytesToTransfer,
-                                BytesPerSecond = speed
+                                BytesTransferred = totalBytesTransferred,
+                                TotalBytes = totalBytesToTransfer
                             });
-                        }, ct);
-
-                        totalBytesTransferred += transferred;
-                        copiedCount++;
-                        item.Status = ItemSyncStatus.Completed;
-                        break;
-                    }
-
-                    case SyncActionType.CopyRightToLeft:
-                    {
-                        var src = Path.Combine(plan.ResolvedRightPath, item.RelativePath);
-                        var dst = Path.Combine(plan.ResolvedLeftPath, item.RelativePath);
-
-                        var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, (bytesInFile) =>
-                        {
-                            var totalNow = totalBytesTransferred + bytesInFile;
-                            var elapsedSec = stopwatch.Elapsed.TotalSeconds;
-                            var speed = elapsedSec > 0 ? totalNow / elapsedSec : 0;
-
-                            progress?.Report(new SyncProgressReport
-                            {
-                                Phase = "Kopiowanie (Prawa ➡️ Lewa)...",
-                                CurrentItemPath = item.RelativePath,
-                                ProcessedItems = processedActions,
-                                TotalItems = totalActions,
-                                BytesTransferred = totalNow,
-                                TotalBytes = totalBytesToTransfer,
-                                BytesPerSecond = speed
-                            });
-                        }, ct);
-
-                        totalBytesTransferred += transferred;
-                        copiedCount++;
-                        item.Status = ItemSyncStatus.Completed;
-                        break;
-                    }
-
-                    case SyncActionType.DeleteRight:
-                    {
-                        var target = Path.Combine(plan.ResolvedRightPath, item.RelativePath);
-                        if (File.Exists(target))
-                        {
-                            File.Delete(target);
-                            deletedCount++;
+                            break;
                         }
-                        item.Status = ItemSyncStatus.Completed;
-                        break;
-                    }
 
-                    case SyncActionType.DeleteLeft:
-                    {
-                        var target = Path.Combine(plan.ResolvedLeftPath, item.RelativePath);
-                        if (File.Exists(target))
-                        {
-                            File.Delete(target);
-                            deletedCount++;
-                        }
-                        item.Status = ItemSyncStatus.Completed;
-                        break;
+                        default:
+                            skippedCount++;
+                            item.Status = ItemSyncStatus.Skipped;
+                            break;
                     }
-
-                    case SyncActionType.Conflict:
-                    case SyncActionType.Skipped:
-                    default:
-                        skippedCount++;
-                        item.Status = ItemSyncStatus.Skipped;
-                        break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    // Not synchronized - its previous snapshot state is carried over.
+                    item.Status = ItemSyncStatus.Pending;
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    errorsCount++;
+                    item.Status = ItemSyncStatus.Failed;
+                    item.ErrorMessage = ex.Message;
+                    errors.Add($"[{item.RelativePath}]: {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                errorsCount++;
-                item.Status = ItemSyncStatus.Failed;
-                item.ErrorMessage = ex.Message;
-                errors.Add($"[{item.RelativePath}]: {ex.Message}");
-            }
         }
-
-        // 5. Update state snapshot
-        await UpdateSnapshotAfterSyncAsync(job, plan, ct);
+        finally
+        {
+            // Persist what was done even when the run was cancelled midway.
+            await UpdateSnapshotAfterSyncAsync(job, plan, CancellationToken.None);
+        }
 
         stopwatch.Stop();
 
-        // Update Job properties
+        int conflictsCount = plan.ConflictCount;
         job.LastSyncTimeUtc = DateTime.UtcNow;
         job.LastSyncStatus = errorsCount == 0
-            ? $"Ukończono pomyślnie ({copiedCount} skopiowano, {deletedCount} usunięto)"
+            ? $"Ukończono pomyślnie ({copiedCount} skopiowano, {deletedCount} usunięto{(conflictsCount > 0 ? $", {conflictsCount} konfliktów pominięto" : "")})"
             : $"Zakończono z błędami ({errorsCount} błędów, {copiedCount} skopiowano)";
 
         return new SyncResult
@@ -520,6 +578,15 @@ public class SyncEngine : ISyncEngine
             ProcessedItems = plan.Items,
             SummaryMessage = job.LastSyncStatus
         };
+    }
+
+    private static void ClearReadOnly(string path)
+    {
+        var attrs = File.GetAttributes(path);
+        if ((attrs & FileAttributes.ReadOnly) != 0)
+        {
+            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        }
     }
 
     private static async Task<long> CopyFileSafelyAsync(
@@ -541,10 +608,16 @@ public class SyncEngine : ISyncEngine
             Directory.CreateDirectory(targetDir);
         }
 
-        string tempTargetPath = useAtomic ? $"{targetPath}.synctmp_{Guid.NewGuid():N}" : targetPath;
+        if (File.Exists(targetPath))
+        {
+            ClearReadOnly(targetPath);
+        }
+
+        string tempTargetPath = useAtomic ? $"{targetPath}{TempFileMarker}{Guid.NewGuid():N}" : targetPath;
 
         long fileTransferred = 0;
         byte[] buffer = new byte[CopyBufferSize];
+        var reportTimer = Stopwatch.StartNew();
 
         try
         {
@@ -552,26 +625,31 @@ public class SyncEngine : ISyncEngine
             await using (var dstStream = new FileStream(tempTargetPath, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize, FileOptions.Asynchronous))
             {
                 int read;
-                while ((read = await srcStream.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+                while ((read = await srcStream.ReadAsync(buffer.AsMemory(), ct)) > 0)
                 {
                     await dstStream.WriteAsync(buffer.AsMemory(0, read), ct);
                     fileTransferred += read;
-                    progressCallback(fileTransferred);
+
+                    // Throttle progress so the UI dispatcher is not flooded (one report per 512 KB otherwise).
+                    if (reportTimer.ElapsedMilliseconds >= ProgressReportIntervalMs)
+                    {
+                        progressCallback(fileTransferred);
+                        reportTimer.Restart();
+                    }
                 }
                 await dstStream.FlushAsync(ct);
             }
 
-            // Preserve timestamps and attributes
+            progressCallback(fileTransferred);
+
+            // Preserve timestamps
             File.SetCreationTimeUtc(tempTargetPath, srcInfo.CreationTimeUtc);
             File.SetLastWriteTimeUtc(tempTargetPath, srcInfo.LastWriteTimeUtc);
 
             if (useAtomic)
             {
-                if (File.Exists(targetPath))
-                {
-                    File.Delete(targetPath);
-                }
-                File.Move(tempTargetPath, targetPath);
+                // Single replace operation - the target is never missing, even if the process dies here.
+                File.Move(tempTargetPath, targetPath, overwrite: true);
             }
         }
         catch
@@ -593,34 +671,18 @@ public class SyncEngine : ISyncEngine
             var snapshot = new SyncStateSnapshot
             {
                 JobId = job.Id,
-                TimestampUtc = DateTime.UtcNow
+                TimestampUtc = DateTime.UtcNow,
+                LeftPath = job.LeftPath,
+                RightPath = job.RightPath
             };
 
             foreach (var item in plan.Items)
             {
-                if (item.Status == ItemSyncStatus.Failed)
+                var entry = BuildSnapshotEntry(item, plan.BaselineEntries);
+                if (entry != null)
                 {
-                    continue;
+                    snapshot.Entries[item.RelativePath] = entry;
                 }
-
-                // If file was deleted on both sides, don't keep in snapshot
-                if (item.Action is SyncActionType.DeleteRight or SyncActionType.DeleteLeft && item.Status == ItemSyncStatus.Completed)
-                {
-                    continue;
-                }
-
-                var sourceMeta = item.LeftFile ?? item.RightFile;
-                if (sourceMeta == null) continue;
-
-                snapshot.Entries[item.RelativePath] = new FileStateEntry
-                {
-                    RelativePath = item.RelativePath,
-                    Size = sourceMeta.Size,
-                    LastModifiedUtc = sourceMeta.LastModifiedUtc,
-                    Hash = sourceMeta.Hash,
-                    ExistedOnLeft = item.Action != SyncActionType.DeleteLeft,
-                    ExistedOnRight = item.Action != SyncActionType.DeleteRight
-                };
             }
 
             await _stateStore.SaveSnapshotAsync(snapshot, ct);
@@ -630,4 +692,47 @@ public class SyncEngine : ISyncEngine
             // Snapshot saving failure shouldn't fail the sync
         }
     }
+
+    /// <summary>
+    /// Describes the state of a path after execution. Items that were not synchronized
+    /// (conflicts, failures, cancellation) keep their previous entry, so the next analysis
+    /// still sees the original change instead of mistaking it for a change on the other side.
+    /// </summary>
+    private static FileStateEntry? BuildSnapshotEntry(SyncItem item, IReadOnlyDictionary<string, FileStateEntry> baseline)
+    {
+        bool completed = item.Status == ItemSyncStatus.Completed;
+
+        switch (item.Action)
+        {
+            case SyncActionType.InSync:
+            {
+                var meta = item.LeftFile ?? item.RightFile;
+                if (meta == null) return null; // deleted on both sides
+                return CreateEntry(item.RelativePath, meta, existedOnLeft: item.LeftFile != null, existedOnRight: item.RightFile != null);
+            }
+
+            case SyncActionType.CopyLeftToRight when completed && item.LeftFile != null:
+                return CreateEntry(item.RelativePath, item.LeftFile, true, true);
+
+            case SyncActionType.CopyRightToLeft when completed && item.RightFile != null:
+                return CreateEntry(item.RelativePath, item.RightFile, true, true);
+
+            case SyncActionType.DeleteLeft when completed:
+            case SyncActionType.DeleteRight when completed:
+                return null;
+
+            default:
+                return baseline.TryGetValue(item.RelativePath, out var previous) ? previous : null;
+        }
+    }
+
+    private static FileStateEntry CreateEntry(string relativePath, FileMetadata meta, bool existedOnLeft, bool existedOnRight) => new()
+    {
+        RelativePath = relativePath,
+        Size = meta.Size,
+        LastModifiedUtc = meta.LastModifiedUtc,
+        Hash = meta.Hash,
+        ExistedOnLeft = existedOnLeft,
+        ExistedOnRight = existedOnRight
+    };
 }

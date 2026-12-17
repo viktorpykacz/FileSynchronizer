@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -23,6 +24,10 @@ public class MainViewModel : ObservableObject, IDisposable
     private JobViewModel? _selectedJob;
     private SyncPlan? _currentPlan;
     private CancellationTokenSource? _cts;
+    private bool _planExecuted;
+    // Incremented whenever the current plan becomes stale (job switched / job settings edited),
+    // so a running analysis does not publish a plan for outdated settings.
+    private int _planGeneration;
 
     private bool _isBusy;
     private bool _isAnalyzing;
@@ -45,6 +50,7 @@ public class MainViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _selectedJob, value))
             {
+                _planGeneration++;
                 ClearPlan();
                 _selectedJob?.RefreshDisplays(_usbWatcher.GetConnectedDrives());
                 OnPropertyChanged(nameof(HasSelectedJob));
@@ -104,7 +110,7 @@ public class MainViewModel : ObservableObject, IDisposable
     public int PlanInSyncCount => PlanItems.Count(i => i.Action == SyncActionType.InSync);
     public string PlanSizeFormatted => FormatBytes(_currentPlan?.TotalBytesToTransfer ?? 0);
     public bool HasPlan => _currentPlan != null && PlanItems.Count > 0;
-    public bool CanSync => HasPlan && PlanActionsCount > 0 && !_isBusy;
+    public bool CanSync => HasPlan && !_planExecuted && PlanActionsCount > 0 && !_isBusy;
     public bool CanAnalyze => HasSelectedJob && !_isBusy;
 
     public ICommand AddJobCommand { get; }
@@ -161,10 +167,11 @@ public class MainViewModel : ObservableObject, IDisposable
         {
             StatusMessage = $"✔️ [Auto-Sync] Ukończono '{e.Job.Name}' (Skopiowano: {e.Result?.FilesCopied})";
             NotificationRequested?.Invoke(this, ("✔️ Auto-Sync zakończony sukcesem", $"Zadanie '{e.Job.Name}' ukończone. Skopiowano: {e.Result?.FilesCopied} plików.", false));
-            if (SelectedJob?.Id == e.Job.Id)
+            Jobs.FirstOrDefault(j => j.Id == e.Job.Id)?.RefreshLastSync();
+            if (SelectedJob?.Id == e.Job.Id && _currentPlan != null && !_isBusy)
             {
-                SelectedJob.LastSyncTimeUtc = e.Job.LastSyncTimeUtc;
-                SelectedJob.LastSyncStatus = e.Job.LastSyncStatus ?? "Ukończono pomyślnie";
+                // Files changed underneath the displayed plan.
+                ClearPlan();
             }
         });
 
@@ -189,7 +196,7 @@ public class MainViewModel : ObservableObject, IDisposable
             Jobs.Clear();
             foreach (var job in jobsList)
             {
-                Jobs.Add(new JobViewModel(job));
+                Jobs.Add(CreateJobViewModel(job));
             }
 
             if (Jobs.Count == 0)
@@ -226,10 +233,63 @@ public class MainViewModel : ObservableObject, IDisposable
             AutoSyncOnUsbConnect = false
         };
 
-        var vm = new JobViewModel(newJob);
+        var vm = CreateJobViewModel(newJob);
         Jobs.Add(vm);
         SelectedJob = vm;
-        _ = _jobManager.AddJobAsync(newJob);
+        _ = RunSafeAsync(() => _jobManager.AddJobAsync(newJob), "zapisu zadania");
+    }
+
+    private JobViewModel CreateJobViewModel(SyncJob job)
+    {
+        var vm = new JobViewModel(job);
+        vm.PropertyChanged += OnJobPropertyChanged;
+        return vm;
+    }
+
+    private void OnJobPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not JobViewModel vm) return;
+
+        switch (e.PropertyName)
+        {
+            // Settings that change what the plan would contain - an existing plan is stale.
+            case nameof(JobViewModel.LeftPath):
+            case nameof(JobViewModel.RightPath):
+            case nameof(JobViewModel.Direction):
+            case nameof(JobViewModel.DeleteOrphanFilesOnTarget):
+                if (vm == SelectedJob)
+                {
+                    _planGeneration++;
+                    ClearPlan();
+                }
+                break;
+
+            // Other persisted settings.
+            case nameof(JobViewModel.Name):
+            case nameof(JobViewModel.AutoSyncOnUsbConnect):
+            case nameof(JobViewModel.TargetUsbVolumeSerial):
+            case nameof(JobViewModel.TargetUsbVolumeLabel):
+                break;
+
+            default:
+                return;
+        }
+
+        // Every edit in the form is persisted immediately (there is no "Save" button).
+        _ = RunSafeAsync(() => _jobManager.UpdateJobAsync(vm.Model), "zapisu zadania");
+    }
+
+    private async Task RunSafeAsync(Func<Task> action, string operationName)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            App.Log($"Błąd {operationName}: {ex}");
+            RunOnUiThread(() => StatusMessage = $"❌ Błąd {operationName}: {ex.Message}");
+        }
     }
 
     private void DeleteSelectedJob()
@@ -246,8 +306,13 @@ public class MainViewModel : ObservableObject, IDisposable
         {
             var jobToDelete = SelectedJob;
             var idx = Jobs.IndexOf(jobToDelete);
+            jobToDelete.PropertyChanged -= OnJobPropertyChanged;
             Jobs.Remove(jobToDelete);
-            _ = _jobManager.DeleteJobAsync(jobToDelete.Id);
+            _ = RunSafeAsync(async () =>
+            {
+                await _jobManager.DeleteJobAsync(jobToDelete.Id);
+                await _stateStore.DeleteSnapshotAsync(jobToDelete.Id);
+            }, "usuwania zadania");
 
             SelectedJob = Jobs.Count > 0 ? Jobs[Math.Max(0, idx - 1)] : null;
         }
@@ -292,7 +357,6 @@ public class MainViewModel : ObservableObject, IDisposable
                 SelectedJob.LeftPath = dialog.FolderName;
             }
 
-            _ = SaveCurrentJobAsync();
             ClearPlan();
             SelectedJob.RefreshDisplays(connectedDrives);
         }
@@ -333,7 +397,6 @@ public class MainViewModel : ObservableObject, IDisposable
                 SelectedJob.TargetUsbVolumeLabel = null;
             }
 
-            _ = SaveCurrentJobAsync();
             ClearPlan();
             SelectedJob.RefreshDisplays(connectedDrives);
         }
@@ -348,7 +411,6 @@ public class MainViewModel : ObservableObject, IDisposable
         SelectedJob.TargetUsbVolumeLabel = driveVm.VolumeName;
         SelectedJob.AutoSyncOnUsbConnect = true;
 
-        _ = SaveCurrentJobAsync();
         ClearPlan();
         SelectedJob.RefreshDisplays(_usbWatcher.GetConnectedDrives());
         StatusMessage = $"Przypisano pendrive '{driveVm.DisplayName}' jako folder docelowy.";
@@ -357,6 +419,7 @@ public class MainViewModel : ObservableObject, IDisposable
     private void ClearPlan()
     {
         _currentPlan = null;
+        _planExecuted = false;
         PlanItems.Clear();
         RefreshPlanMetrics();
     }
@@ -375,7 +438,8 @@ public class MainViewModel : ObservableObject, IDisposable
 
     private async Task AnalyzeSelectedJobAsync()
     {
-        if (SelectedJob == null) return;
+        var jobVm = SelectedJob;
+        if (jobVm == null) return;
 
         SetBusy(true, isAnalyzing: true);
         StatusMessage = "Analizowanie zawartości folderów...";
@@ -383,8 +447,9 @@ public class MainViewModel : ObservableObject, IDisposable
         ProgressPercentage = 0;
         SpeedText = string.Empty;
         ClearPlan();
+        var generation = ++_planGeneration;
 
-        _cts = new CancellationTokenSource();
+        var ct = ResetCancellation();
 
         try
         {
@@ -392,6 +457,7 @@ public class MainViewModel : ObservableObject, IDisposable
             {
                 RunOnUiThread(() =>
                 {
+                    if (!_isBusy) return; // late report after the operation finished
                     CurrentPhase = report.Phase;
                     CurrentItemText = report.CurrentItemPath ?? "";
                     if (report.TotalItems > 0)
@@ -402,7 +468,15 @@ public class MainViewModel : ObservableObject, IDisposable
                 });
             });
 
-            var plan = await _syncEngine.AnalyzeAsync(SelectedJob.Model, progress, _cts.Token);
+            var plan = await _syncEngine.AnalyzeAsync(jobVm.Model, progress, ct);
+
+            if (generation != _planGeneration)
+            {
+                // The user switched the job or edited its folders/mode while analysing.
+                StatusMessage = "Ustawienia zadania zmieniły się w trakcie analizy - uruchom analizę ponownie.";
+                return;
+            }
+
             _currentPlan = plan;
 
             RunOnUiThread(() =>
@@ -426,6 +500,13 @@ public class MainViewModel : ObservableObject, IDisposable
                 {
                     StatusMessage = $"🔍 Znaleziono {plan.ActionRequiredCount} plików do zsynchronizowania ({plan.ConflictCount} konfliktów).";
                 }
+
+                if (plan.Warnings.Count > 0)
+                {
+                    var warningText = string.Join(Environment.NewLine, plan.Warnings);
+                    StatusMessage = $"⚠️ {plan.Warnings[0]}";
+                    MessageBox.Show(warningText, "Uwaga - analiza", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             });
         }
         catch (OperationCanceledException)
@@ -445,13 +526,18 @@ public class MainViewModel : ObservableObject, IDisposable
 
     private async Task ExecuteSyncAsync()
     {
-        if (SelectedJob == null || _currentPlan == null) return;
+        var plan = _currentPlan;
+        if (plan == null) return;
+
+        // Always execute the plan with the job it was computed for.
+        var jobVm = Jobs.FirstOrDefault(j => j.Id == plan.JobId);
+        if (jobVm == null) return;
 
         SetBusy(true, isSyncing: true);
         StatusMessage = "Trwa synchronizacja plików...";
         CurrentPhase = "Inicjalizacja kopiowania...";
         ProgressPercentage = 0;
-        _cts = new CancellationTokenSource();
+        var ct = ResetCancellation();
 
         try
         {
@@ -459,6 +545,7 @@ public class MainViewModel : ObservableObject, IDisposable
             {
                 RunOnUiThread(() =>
                 {
+                    if (!_isBusy) return; // late report after the operation finished
                     CurrentPhase = report.Phase;
                     CurrentItemText = report.CurrentItemPath ?? "";
                     ProgressPercentage = report.BytesPercentage > 0 ? report.BytesPercentage : report.ItemPercentage;
@@ -469,21 +556,22 @@ public class MainViewModel : ObservableObject, IDisposable
                 });
             });
 
-            var result = await _syncEngine.ExecuteAsync(SelectedJob.Model, _currentPlan, progress, _cts.Token);
+            var result = await _syncEngine.ExecuteAsync(jobVm.Model, plan, progress, ct);
 
             RunOnUiThread(() =>
             {
-                foreach (var vm in PlanItems)
+                if (_currentPlan == plan)
                 {
-                    vm.RefreshState();
+                    // The executed plan is now outdated - require a new analysis before syncing again.
+                    _planExecuted = true;
+                    foreach (var vm in PlanItems)
+                    {
+                        vm.RefreshState();
+                    }
                 }
 
-                if (SelectedJob != null)
-                {
-                    SelectedJob.LastSyncTimeUtc = SelectedJob.Model.LastSyncTimeUtc;
-                    SelectedJob.LastSyncStatus = SelectedJob.Model.LastSyncStatus ?? "Ukończono pomyślnie";
-                    _ = SaveCurrentJobAsync();
-                }
+                jobVm.RefreshLastSync();
+                _ = RunSafeAsync(() => _jobManager.UpdateJobAsync(jobVm.Model), "zapisu zadania");
 
                 ProgressPercentage = 100;
                 CurrentPhase = "Synchronizacja ukończona!";
@@ -504,7 +592,15 @@ public class MainViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Synchronizacja została przerwana przez użytkownika.";
+            if (_currentPlan == plan)
+            {
+                _planExecuted = true;
+                foreach (var vm in PlanItems)
+                {
+                    vm.RefreshState();
+                }
+            }
+            StatusMessage = "Synchronizacja została przerwana przez użytkownika. Uruchom analizę ponownie.";
         }
         catch (Exception ex)
         {
@@ -515,6 +611,13 @@ public class MainViewModel : ObservableObject, IDisposable
         {
             SetBusy(false);
         }
+    }
+
+    private CancellationToken ResetCancellation()
+    {
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        return _cts.Token;
     }
 
     private void CancelOperation()

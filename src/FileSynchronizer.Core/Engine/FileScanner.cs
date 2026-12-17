@@ -51,8 +51,11 @@ public static class FileScanner
                         continue;
                     }
 
+                    // Folder patterns like ".git/*" also apply to nested folders (e.g. "project/.git"),
+                    // consistently with file patterns like "Thumbs.db" which match at any depth.
                     var subRel = GetRelativePath(rootDir.FullName, subDir.FullName);
-                    if (!PatternMatcher.MatchesAny(subRel + "/", excludePatterns))
+                    if (!PatternMatcher.MatchesAny(subRel + "/", excludePatterns) &&
+                        !PatternMatcher.MatchesAny(subDir.Name + "/", excludePatterns))
                     {
                         queue.Enqueue(subDir);
                     }
@@ -74,6 +77,12 @@ public static class FileScanner
                 foreach (var file in currentDir.EnumerateFiles())
                 {
                     ct.ThrowIfCancellationRequested();
+
+                    // Leftovers of an interrupted atomic copy must never be synchronized.
+                    if (file.Name.Contains(SyncEngine.TempFileMarker, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
 
                     var fileRel = GetRelativePath(rootDir.FullName, file.FullName);
 

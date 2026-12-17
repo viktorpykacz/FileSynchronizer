@@ -202,6 +202,16 @@ public class JobViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Raises change notifications after the engine updated LastSyncTimeUtc / LastSyncStatus on the model directly.
+    /// </summary>
+    public void RefreshLastSync()
+    {
+        OnPropertyChanged(nameof(LastSyncTimeUtc));
+        OnPropertyChanged(nameof(LastSyncTimeFormatted));
+        OnPropertyChanged(nameof(LastSyncStatus));
+    }
+
     public JobViewModel(SyncJob model)
     {
         Model = model;

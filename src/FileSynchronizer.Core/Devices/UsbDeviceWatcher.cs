@@ -137,9 +137,11 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
         List<DriveDeviceInfo> addedDrives = new();
         List<string> removedDrives = new();
 
+        // Enumerate outside the lock - slow / sleeping drives must not block GetConnectedDrives() on the UI thread.
+        var currentDriveInfos = GetSystemDrives();
+
         lock (_lock)
         {
-            var currentDriveInfos = GetSystemDrives();
             var currentDriveMap = currentDriveInfos.ToDictionary(d => d.RootPath, d => d, StringComparer.OrdinalIgnoreCase);
 
             // Check for added drives
@@ -199,48 +201,19 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
             var drives = DriveInfo.GetDrives();
             foreach (var drive in drives)
             {
-                if (!drive.IsReady)
-                {
-                    continue;
-                }
-
-                string volumeSerial = string.Empty;
-                string volumeLabel = drive.VolumeLabel;
-                string fileSystem = drive.DriveFormat;
-
+                // One failing drive (e.g. ejected during enumeration) must not drop all the others:
+                // that would be reported as disconnect + reconnect and trigger spurious auto-syncs.
                 try
                 {
-                    var volName = new StringBuilder(261);
-                    var fsName = new StringBuilder(261);
-                    if (GetVolumeInformation(drive.RootDirectory.FullName, volName, volName.Capacity, out uint serial, out _, out _, fsName, fsName.Capacity))
+                    var info = TryCreateDriveInfo(drive);
+                    if (info != null)
                     {
-                        volumeSerial = serial.ToString("X8");
-                        if (string.IsNullOrEmpty(volumeLabel))
-                        {
-                            volumeLabel = volName.ToString();
-                        }
-                        if (string.IsNullOrEmpty(fileSystem))
-                        {
-                            fileSystem = fsName.ToString();
-                        }
+                        result.Add(info);
                     }
                 }
                 catch
                 {
-                    // Fallback to basic DriveInfo
                 }
-
-                result.Add(new DriveDeviceInfo
-                {
-                    RootPath = drive.RootDirectory.FullName,
-                    VolumeName = volumeLabel,
-                    VolumeSerialNumber = volumeSerial,
-                    DriveType = drive.DriveType,
-                    DriveFormat = fileSystem,
-                    TotalSize = drive.TotalSize,
-                    AvailableFreeSpace = drive.AvailableFreeSpace,
-                    IsReady = true
-                });
             }
         }
         catch
@@ -249,6 +222,52 @@ public sealed class UsbDeviceWatcher : IUsbDeviceWatcher
         }
 
         return result;
+    }
+
+    private static DriveDeviceInfo? TryCreateDriveInfo(DriveInfo drive)
+    {
+        if (!drive.IsReady)
+        {
+            return null;
+        }
+
+        string volumeSerial = string.Empty;
+        string volumeLabel = drive.VolumeLabel;
+        string fileSystem = drive.DriveFormat;
+
+        try
+        {
+            var volName = new StringBuilder(261);
+            var fsName = new StringBuilder(261);
+            if (GetVolumeInformation(drive.RootDirectory.FullName, volName, volName.Capacity, out uint serial, out _, out _, fsName, fsName.Capacity))
+            {
+                volumeSerial = serial.ToString("X8");
+                if (string.IsNullOrEmpty(volumeLabel))
+                {
+                    volumeLabel = volName.ToString();
+                }
+                if (string.IsNullOrEmpty(fileSystem))
+                {
+                    fileSystem = fsName.ToString();
+                }
+            }
+        }
+        catch
+        {
+            // Fallback to basic DriveInfo
+        }
+
+        return new DriveDeviceInfo
+        {
+            RootPath = drive.RootDirectory.FullName,
+            VolumeName = volumeLabel,
+            VolumeSerialNumber = volumeSerial,
+            DriveType = drive.DriveType,
+            DriveFormat = fileSystem,
+            TotalSize = drive.TotalSize,
+            AvailableFreeSpace = drive.AvailableFreeSpace,
+            IsReady = true
+        };
     }
 
     public void Dispose()
