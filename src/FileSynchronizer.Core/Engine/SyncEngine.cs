@@ -28,10 +28,34 @@ public class SyncEngine : ISyncEngine
     private const int MassDeletionMinCount = 10;
     private const double MassDeletionRatio = 0.5;
 
-    public SyncEngine(IUsbDeviceWatcher usbWatcher, ISyncStateStore stateStore)
+    private readonly Func<string, long?> _freeSpaceProvider;
+
+    /// <param name="freeSpaceProvider">
+    /// Returns free bytes available for the given folder, or null when unknown (check skipped).
+    /// Defaults to <see cref="DriveInfo.AvailableFreeSpace"/> of the folder's volume; injected in tests.
+    /// </param>
+    public SyncEngine(IUsbDeviceWatcher usbWatcher, ISyncStateStore stateStore, Func<string, long?>? freeSpaceProvider = null)
     {
         _usbWatcher = usbWatcher;
         _stateStore = stateStore;
+        _freeSpaceProvider = freeSpaceProvider ?? GetVolumeFreeSpace;
+    }
+
+    private static long? GetVolumeFreeSpace(string folder)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(folder));
+            if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                return null; // network share - DriveInfo cannot tell
+            }
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public async Task<SyncPlan> AnalyzeAsync(
@@ -171,6 +195,8 @@ public class SyncEngine : ISyncEngine
             warnings.Add(deletionReason);
         }
 
+        warnings.AddRange(CheckFreeSpace(items, leftPath, rightPath, job.UseSafeAtomicCopy));
+
         return new SyncPlan
         {
             JobId = job.Id,
@@ -211,6 +237,60 @@ public class SyncEngine : ISyncEngine
         return Check(SyncActionType.DeleteRight, rightFileCount, leftFileCount, "docelowej (Right)", "źródłowy (Left)")
             ?? Check(SyncActionType.DeleteLeft, leftFileCount, rightFileCount, "źródłowej (Left)", "docelowy (Right)");
     }
+
+    /// <summary>
+    /// Checks that each side has room for the plan. Items run in plan order, so the peak usage is computed
+    /// sequentially: deletions free space for later copies; an atomic copy keeps the old file until the
+    /// new one is fully written (peak = new size), an in-place copy truncates it first (peak = growth).
+    /// Both sides are checked independently (two sides on one volume are not summed).
+    /// </summary>
+    private List<string> CheckFreeSpace(IEnumerable<SyncItem> items, string leftPath, string rightPath, bool atomicCopy)
+    {
+        long leftRunning = 0, leftPeak = 0, rightRunning = 0, rightPeak = 0;
+
+        foreach (var item in items)
+        {
+            switch (item.Action)
+            {
+                case SyncActionType.CopyLeftToRight when item.LeftFile != null:
+                    Account(ref rightRunning, ref rightPeak, item.LeftFile.Size, item.RightFile?.Size ?? 0);
+                    break;
+                case SyncActionType.CopyRightToLeft when item.RightFile != null:
+                    Account(ref leftRunning, ref leftPeak, item.RightFile.Size, item.LeftFile?.Size ?? 0);
+                    break;
+                case SyncActionType.DeleteRight:
+                    rightRunning -= item.RightFile?.Size ?? 0;
+                    break;
+                case SyncActionType.DeleteLeft:
+                    leftRunning -= item.LeftFile?.Size ?? 0;
+                    break;
+            }
+        }
+
+        void Account(ref long running, ref long peak, long newSize, long oldSize)
+        {
+            long duringCopy = atomicCopy ? running + newSize : running + newSize - oldSize;
+            peak = Math.Max(peak, duringCopy);
+            running += newSize - oldSize;
+        }
+
+        var problems = new List<string>();
+        CheckSide(leftPeak, leftPath, "źródłowej (Left)");
+        CheckSide(rightPeak, rightPath, "docelowej (Right)");
+        return problems;
+
+        void CheckSide(long needed, string folder, string sideName)
+        {
+            if (needed <= 0) return;
+            var free = _freeSpaceProvider(folder);
+            if (free.HasValue && needed > free.Value)
+            {
+                problems.Add($"Za mało miejsca po stronie {sideName}: potrzeba {FormatMegabytes(needed)}, wolne {FormatMegabytes(free.Value)}.");
+            }
+        }
+    }
+
+    private static string FormatMegabytes(long bytes) => $"{bytes / (1024.0 * 1024.0):0.0} MB";
 
     private static bool IsSnapshotForJobPaths(SyncStateSnapshot snapshot, SyncJob job)
     {
@@ -473,6 +553,12 @@ public class SyncEngine : ISyncEngine
         {
             throw new InvalidOperationException(
                 $"Synchronizacja wstrzymana - wymaga potwierdzenia usuwania. {plan.DeletionConfirmationReason}");
+        }
+
+        var spaceProblems = CheckFreeSpace(plan.Items, plan.ResolvedLeftPath, plan.ResolvedRightPath, job.UseSafeAtomicCopy);
+        if (spaceProblems.Count > 0)
+        {
+            throw new IOException(string.Join(" ", spaceProblems));
         }
 
         // The engine is shared by the UI and the USB auto-sync service - never run two executions at once.
