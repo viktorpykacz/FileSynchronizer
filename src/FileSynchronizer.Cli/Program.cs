@@ -297,6 +297,20 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
         return;
     }
 
+    if (plan.RequiresDeletionConfirmation)
+    {
+        Console.ForegroundColor = ConsoleColor.Red;
+        Console.WriteLine($"\n⚠️ {plan.DeletionConfirmationReason}");
+        Console.ResetColor();
+        Console.Write($"Aby usunąć {plan.DeleteCount} plików, wpisz USUN: ");
+        if (!string.Equals(Console.ReadLine()?.Trim(), "USUN", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("Nie potwierdzono usuwania - anulowano synchronizację.");
+            return;
+        }
+        plan.DeletionsConfirmed = true;
+    }
+
     Console.ForegroundColor = ConsoleColor.Cyan;
     Console.WriteLine("\n[KROK 2: WYKONANIE] Synchronizowanie...");
     Console.ResetColor();

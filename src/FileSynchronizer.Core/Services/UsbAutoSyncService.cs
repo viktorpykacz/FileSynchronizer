@@ -124,6 +124,14 @@ public sealed class UsbAutoSyncService : IUsbAutoSyncService
             var plan = await _syncEngine.AnalyzeAsync(job);
             eventArgs.Plan = plan;
 
+            // Nobody is there to confirm a mass deletion - skip the job and let the user decide in the app.
+            if (plan.RequiresDeletionConfirmation)
+            {
+                eventArgs.ErrorMessage = $"Pominięto automatyczną synchronizację: {plan.DeletionConfirmationReason} Uruchom analizę ręcznie i potwierdź usuwanie.";
+                AutoSyncFailed?.Invoke(this, eventArgs);
+                return;
+            }
+
             // 2. Execute
             var result = await _syncEngine.ExecuteAsync(job, plan);
             eventArgs.Result = result;

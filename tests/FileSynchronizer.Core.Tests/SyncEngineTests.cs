@@ -11,10 +11,17 @@ public class MockUsbDeviceWatcher : IUsbDeviceWatcher
 {
     private readonly List<DriveDeviceInfo> _drives = new();
 
-#pragma warning disable CS0067
     public event EventHandler<DriveDeviceInfo>? DriveConnected;
+#pragma warning disable CS0067
     public event EventHandler<string>? DriveDisconnected;
 #pragma warning restore CS0067
+
+    /// <summary>Simulates plugging in a drive (adds it and raises DriveConnected).</summary>
+    public void SimulateConnect(DriveDeviceInfo drive)
+    {
+        _drives.Add(drive);
+        DriveConnected?.Invoke(this, drive);
+    }
 
     public MockUsbDeviceWatcher(IEnumerable<DriveDeviceInfo>? initialDrives = null)
     {
@@ -117,6 +124,10 @@ public class SyncEngineTests : IDisposable
         var plan = await _engine.AnalyzeAsync(job);
         Assert.Single(plan.Items);
         Assert.Equal(SyncActionType.DeleteRight, plan.Items[0].Action);
+
+        // Empty source + deletions = mass-deletion protection: the user has to confirm.
+        Assert.True(plan.RequiresDeletionConfirmation);
+        plan.DeletionsConfirmed = true;
 
         var result = await _engine.ExecuteAsync(job, plan);
 

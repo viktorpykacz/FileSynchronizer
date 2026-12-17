@@ -24,6 +24,10 @@ public class SyncEngine : ISyncEngine
     public const string TempFileMarker = ".synctmp_";
     private const int ProgressReportIntervalMs = 100;
 
+    // Mass-deletion protection: at least this many deletions AND more than this share of one side.
+    private const int MassDeletionMinCount = 10;
+    private const double MassDeletionRatio = 0.5;
+
     public SyncEngine(IUsbDeviceWatcher usbWatcher, ISyncStateStore stateStore)
     {
         _usbWatcher = usbWatcher;
@@ -161,6 +165,12 @@ public class SyncEngine : ISyncEngine
             }
         }
 
+        var deletionReason = GetMassDeletionReason(items, leftFiles.Count, rightFiles.Count);
+        if (deletionReason != null)
+        {
+            warnings.Add(deletionReason);
+        }
+
         return new SyncPlan
         {
             JobId = job.Id,
@@ -168,8 +178,38 @@ public class SyncEngine : ISyncEngine
             ResolvedRightPath = rightPath,
             Items = items,
             BaselineEntries = snapshotEntries,
-            Warnings = warnings
+            Warnings = warnings,
+            DeletionConfirmationReason = deletionReason
         };
+    }
+
+    /// <summary>
+    /// Detects plans that would delete an unusually large part of one side - typically an empty or
+    /// wrong source folder (other pendrive with the same label, unmounted network share) rather than
+    /// a real intention. Such plans must be confirmed by the user before execution.
+    /// </summary>
+    private static string? GetMassDeletionReason(List<SyncItem> items, int leftFileCount, int rightFileCount)
+    {
+        string? Check(SyncActionType deleteAction, int sideFileCount, int otherSideFileCount, string sideName, string otherSideName)
+        {
+            int deletes = items.Count(i => i.Action == deleteAction);
+            if (deletes == 0) return null;
+
+            if (otherSideFileCount == 0)
+            {
+                return $"Folder {otherSideName} jest pusty, a plan usuwa {deletes} plików ze strony {sideName}. Sprawdź, czy podłączono właściwy nośnik i folder.";
+            }
+
+            if (deletes >= MassDeletionMinCount && deletes > sideFileCount * MassDeletionRatio)
+            {
+                return $"Plan usuwa {deletes} z {sideFileCount} plików ze strony {sideName} ({deletes * 100 / sideFileCount}%). Sprawdź, czy to zamierzone.";
+            }
+
+            return null;
+        }
+
+        return Check(SyncActionType.DeleteRight, rightFileCount, leftFileCount, "docelowej (Right)", "źródłowy (Left)")
+            ?? Check(SyncActionType.DeleteLeft, leftFileCount, rightFileCount, "źródłowej (Left)", "docelowy (Right)");
     }
 
     private static bool IsSnapshotForJobPaths(SyncStateSnapshot snapshot, SyncJob job)
@@ -429,6 +469,12 @@ public class SyncEngine : ISyncEngine
         IProgress<SyncProgressReport>? progress = null,
         CancellationToken ct = default)
     {
+        if (plan.RequiresDeletionConfirmation && !plan.DeletionsConfirmed)
+        {
+            throw new InvalidOperationException(
+                $"Synchronizacja wstrzymana - wymaga potwierdzenia usuwania. {plan.DeletionConfirmationReason}");
+        }
+
         // The engine is shared by the UI and the USB auto-sync service - never run two executions at once.
         await _executeLock.WaitAsync(ct);
         try

@@ -533,6 +533,24 @@ public class MainViewModel : ObservableObject, IDisposable
         var jobVm = Jobs.FirstOrDefault(j => j.Id == plan.JobId);
         if (jobVm == null) return;
 
+        if (plan.RequiresDeletionConfirmation && !plan.DeletionsConfirmed)
+        {
+            var answer = MessageBox.Show(
+                $"{plan.DeletionConfirmationReason}\n\nPliki do usunięcia: {plan.DeleteCount}.\n\nCzy na pewno usunąć te pliki?",
+                "Potwierdź usuwanie",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+
+            if (answer != MessageBoxResult.Yes)
+            {
+                StatusMessage = "Synchronizację anulowano - nie potwierdzono usuwania plików.";
+                return;
+            }
+
+            plan.DeletionsConfirmed = true;
+        }
+
         SetBusy(true, isSyncing: true);
         StatusMessage = "Trwa synchronizacja plików...";
         CurrentPhase = "Inicjalizacja kopiowania...";

@@ -25,6 +25,20 @@ public class SyncPlan
     /// </summary>
     public List<string> Warnings { get; init; } = new();
 
+    /// <summary>
+    /// Why the plan's deletions need an explicit user confirmation (empty source, most of a side deleted);
+    /// null when no confirmation is needed.
+    /// </summary>
+    public string? DeletionConfirmationReason { get; init; }
+
+    public bool RequiresDeletionConfirmation => DeletionConfirmationReason != null;
+
+    /// <summary>
+    /// Set by the caller after the user confirmed the deletions. Without it the engine refuses to execute
+    /// a plan that <see cref="RequiresDeletionConfirmation"/>.
+    /// </summary>
+    public bool DeletionsConfirmed { get; set; }
+
     public int TotalItemsCount => Items.Count;
     public int ActionRequiredCount => Items.Count(i => i.RequiresAction);
     public int InSyncCount => Items.Count(i => i.Action == SyncActionType.InSync);
