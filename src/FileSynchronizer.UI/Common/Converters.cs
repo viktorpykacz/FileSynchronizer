@@ -33,6 +33,7 @@ public class ActionToColorConverter : IValueConverter
                 SyncActionType.DeleteRight => new SolidColorBrush(Color.FromRgb(239, 68, 68)),       // Red
                 SyncActionType.DeleteLeft => new SolidColorBrush(Color.FromRgb(239, 68, 68)),        // Red
                 SyncActionType.Conflict => new SolidColorBrush(Color.FromRgb(245, 158, 11)),        // Amber Orange
+                SyncActionType.KeepBoth => new SolidColorBrush(Color.FromRgb(168, 85, 247)),        // Purple
                 SyncActionType.InSync => new SolidColorBrush(Color.FromRgb(107, 114, 128)),         // Gray
                 SyncActionType.Skipped => new SolidColorBrush(Color.FromRgb(107, 114, 128)),
                 _ => new SolidColorBrush(Color.FromRgb(156, 163, 175))
@@ -57,6 +58,7 @@ public class ActionToBgBrushConverter : IValueConverter
                 SyncActionType.DeleteRight => new SolidColorBrush(Color.FromArgb(35, 239, 68, 68)),
                 SyncActionType.DeleteLeft => new SolidColorBrush(Color.FromArgb(35, 239, 68, 68)),
                 SyncActionType.Conflict => new SolidColorBrush(Color.FromArgb(45, 245, 158, 11)),
+                SyncActionType.KeepBoth => new SolidColorBrush(Color.FromArgb(35, 168, 85, 247)),
                 SyncActionType.InSync => new SolidColorBrush(Color.FromArgb(20, 156, 163, 175)),
                 _ => new SolidColorBrush(Colors.Transparent)
             };

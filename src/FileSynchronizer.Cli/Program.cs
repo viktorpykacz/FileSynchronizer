@@ -174,7 +174,7 @@ static async Task<int> RunNonInteractiveAsync(CliArguments cli, CancellationToke
 
     Console.WriteLine(
         $"Plan synchronizacji '{job.Name}': plików={plan.TotalItemsCount}, akcje={plan.ActionRequiredCount} " +
-        $"(L->R={plan.LeftToRightCount}, R->L={plan.RightToLeftCount}, usuń={plan.DeleteCount}), " +
+        $"(L->R={plan.LeftToRightCount}, R->L={plan.RightToLeftCount}, usuń={plan.DeleteCount}, obie={plan.KeepBothCount}), " +
         $"zsynchronizowane={plan.InSyncCount}, konflikty={plan.ConflictCount}, " +
         $"rozmiar={ByteFormatter.Format(plan.TotalBytesToTransfer)}.");
 
@@ -440,6 +440,7 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     Console.WriteLine($"  ⬅️ Kopiuj Right->Left:  {plan.RightToLeftCount}");
     Console.WriteLine($"  ❌ Usuń:                {plan.DeleteCount}");
     Console.WriteLine($"  ✔️ Już zsynchronizowane: {plan.InSyncCount}");
+    Console.WriteLine($"  📑 Zachowaj obie:       {plan.KeepBothCount}");
     Console.WriteLine($"  ⚠️ Konflikty:           {plan.ConflictCount}");
     Console.WriteLine($"Rozmiar do przesłania:   {ByteFormatter.Format(plan.TotalBytesToTransfer)}");
     Console.ResetColor();

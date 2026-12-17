@@ -168,34 +168,12 @@ public class ConflictPolicyTests : IDisposable
         Assert.Equal("left modified", await File.ReadAllTextAsync(Path.Combine(_rightDir, "doc.txt")));
     }
 
-    [Fact]
-    public async Task KeepBoth_BothModified_FlagsConflictLeavesFilesUntouchedAndPersistsConflict()
-    {
-        var job = TwoWayJob(ConflictResolutionPolicy.KeepBoth);
-        await EstablishBaselineAsync(job, "doc.txt", "base");
-
-        await WriteAsync(Path.Combine(_leftDir, "doc.txt"), "left edit", BaseTimeUtc.AddMinutes(5));
-        await WriteAsync(Path.Combine(_rightDir, "doc.txt"), "right edit longer", BaseTimeUtc.AddMinutes(10));
-
-        var plan = await _engine.AnalyzeAsync(job);
-        Assert.Equal(SyncActionType.Conflict, Assert.Single(plan.Items).Action);
-
-        var result = await _engine.ExecuteAsync(job, plan);
-
-        Assert.Equal(0, result.FilesSkipped);
-        Assert.Equal("left edit", await File.ReadAllTextAsync(Path.Combine(_leftDir, "doc.txt")));
-        Assert.Equal("right edit longer", await File.ReadAllTextAsync(Path.Combine(_rightDir, "doc.txt")));
-
-        var nextPlan = await _engine.AnalyzeAsync(job);
-        Assert.Equal(SyncActionType.Conflict, Assert.Single(nextPlan.Items).Action);
-    }
-
     [Theory]
     [InlineData(ConflictResolutionPolicy.Manual, SyncActionType.Conflict)]
     [InlineData(ConflictResolutionPolicy.LeftWins, SyncActionType.CopyLeftToRight)]
     [InlineData(ConflictResolutionPolicy.RightWins, SyncActionType.CopyRightToLeft)]
     [InlineData(ConflictResolutionPolicy.NewerWins, SyncActionType.CopyRightToLeft)]
-    [InlineData(ConflictResolutionPolicy.KeepBoth, SyncActionType.Conflict)]
+    [InlineData(ConflictResolutionPolicy.KeepBoth, SyncActionType.KeepBoth)] // details: KeepBothTests
     public async Task NoHistory_DifferentFileOnBothSides_ResolvesAccordingToPolicy(
         ConflictResolutionPolicy policy,
         SyncActionType expectedAction)

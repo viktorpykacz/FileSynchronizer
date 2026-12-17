@@ -17,10 +17,23 @@ public class SyncItem
     public string? ErrorMessage { get; set; }
     
     public long BytesTransferred { get; set; }
-    public long TotalBytes => (Action == SyncActionType.CopyLeftToRight ? LeftFile?.Size : RightFile?.Size) ?? 0;
+    /// <summary>For <see cref="SyncActionType.KeepBoth"/>: where the older version is kept (same folder, both sides).</summary>
+    public string? ConflictCopyRelativePath { get; set; }
+
+    /// <summary>For <see cref="SyncActionType.KeepBoth"/>: the left version is the newer one (ties go to the left).</summary>
+    public bool KeepBothLeftIsNewer =>
+        LeftFile != null && (RightFile == null || LeftFile.LastModifiedUtc >= RightFile.LastModifiedUtc);
+
+    public long TotalBytes => Action switch
+    {
+        SyncActionType.CopyLeftToRight => LeftFile?.Size ?? 0,
+        SyncActionType.CopyRightToLeft => RightFile?.Size ?? 0,
+        SyncActionType.KeepBoth => (LeftFile?.Size ?? 0) + (RightFile?.Size ?? 0),
+        _ => 0
+    };
 
     public bool IsConflict => Action == SyncActionType.Conflict;
-    public bool RequiresAction => Action is SyncActionType.CopyLeftToRight or SyncActionType.CopyRightToLeft or SyncActionType.DeleteLeft or SyncActionType.DeleteRight;
+    public bool RequiresAction => Action is SyncActionType.CopyLeftToRight or SyncActionType.CopyRightToLeft or SyncActionType.DeleteLeft or SyncActionType.DeleteRight or SyncActionType.KeepBoth;
 
     public string ActionIcon => Action switch
     {
@@ -29,6 +42,7 @@ public class SyncItem
         SyncActionType.DeleteRight => "❌ Right",
         SyncActionType.DeleteLeft => "❌ Left",
         SyncActionType.Conflict => "⚠️ Conflict",
+        SyncActionType.KeepBoth => "📑 Keep both",
         SyncActionType.InSync => "✔️ In Sync",
         SyncActionType.Skipped => "⏭️ Skipped",
         SyncActionType.Error => "🚫 Error",

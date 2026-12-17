@@ -61,7 +61,13 @@ public enum SyncActionType
     /// <summary>
     /// Error during analysis.
     /// </summary>
-    Error
+    Error,
+
+    /// <summary>
+    /// Conflict resolved by keeping both versions (📑): the newer one keeps the name on both sides,
+    /// the older one is kept on both sides as <see cref="SyncItem.ConflictCopyRelativePath"/>.
+    /// </summary>
+    KeepBoth
 }
 
 /// <summary>

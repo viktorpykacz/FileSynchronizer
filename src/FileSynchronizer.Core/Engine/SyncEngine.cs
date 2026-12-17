@@ -191,6 +191,8 @@ public class SyncEngine : ISyncEngine
             }
         }
 
+        AssignConflictCopyPaths(items, leftPath, rightPath, DateTime.Now);
+
         var deletionReason = GetMassDeletionReason(items, leftFiles.Count, rightFiles.Count);
         if (deletionReason != null)
         {
@@ -260,6 +262,11 @@ public class SyncEngine : ISyncEngine
                     break;
                 case SyncActionType.CopyRightToLeft when item.RightFile != null:
                     Account(ref leftRunning, ref leftPeak, item.RightFile.Size, useTrash ? 0 : item.LeftFile?.Size ?? 0);
+                    break;
+                case SyncActionType.KeepBoth when item.LeftFile != null && item.RightFile != null:
+                    // Nothing is overwritten: each side receives the other side's version under a new name.
+                    Account(ref leftRunning, ref leftPeak, item.RightFile.Size, 0);
+                    Account(ref rightRunning, ref rightPeak, item.LeftFile.Size, 0);
                     break;
                 case SyncActionType.DeleteRight when !useTrash:
                     rightRunning -= item.RightFile?.Size ?? 0;
@@ -496,15 +503,65 @@ public class SyncEngine : ISyncEngine
                 }
                 break;
             case ConflictResolutionPolicy.KeepBoth:
-                // Not implemented yet - never overwrite anything, require user decision.
-                item.Action = SyncActionType.Conflict;
-                item.StatusDescription = $"{reason} (Reguła 'Zachowaj obie' nie jest jeszcze obsługiwana - wymaga decyzji użytkownika)";
+                if (left != null && right != null)
+                {
+                    // The copy name is assigned once all paths are known (AssignConflictCopyPaths).
+                    item.Action = SyncActionType.KeepBoth;
+                    item.StatusDescription = item.KeepBothLeftIsNewer
+                        ? $"{reason} (Reguła: zachowaj obie - nowsza z lewej zostaje, starsza z prawej obok jako kopia konfliktu)"
+                        : $"{reason} (Reguła: zachowaj obie - nowsza z prawej zostaje, starsza z lewej obok jako kopia konfliktu)";
+                }
+                else
+                {
+                    // Modified on one side, deleted on the other: keep the modified version.
+                    item.Action = left != null ? SyncActionType.CopyLeftToRight : SyncActionType.CopyRightToLeft;
+                    item.StatusDescription = $"{reason} (Reguła: zachowano zmodyfikowaną wersję)";
+                }
                 break;
             case ConflictResolutionPolicy.Manual:
             default:
                 item.Action = SyncActionType.Conflict;
                 item.StatusDescription = $"{reason} (Wymaga decyzji użytkownika)";
                 break;
+        }
+    }
+
+    /// <summary>
+    /// "dir/name (konflikt 2026-12-17 1430).ext" for every KeepBoth item - unique among scanned paths and files on disk
+    /// (excluded files are not scanned but must not be overwritten either).
+    /// </summary>
+    private static void AssignConflictCopyPaths(List<SyncItem> items, string leftPath, string rightPath, DateTime nowLocal)
+    {
+        var keepBoth = items.Where(i => i.Action == SyncActionType.KeepBoth).ToList();
+        if (keepBoth.Count == 0)
+        {
+            return;
+        }
+
+        var taken = new HashSet<string>(items.Select(i => i.RelativePath), StringComparer.OrdinalIgnoreCase);
+        var stamp = nowLocal.ToString("yyyy-MM-dd HHmm", System.Globalization.CultureInfo.InvariantCulture);
+
+        foreach (var item in keepBoth)
+        {
+            var slash = item.RelativePath.LastIndexOf('/');
+            var dir = slash >= 0 ? item.RelativePath[..(slash + 1)] : string.Empty;
+            var fileName = item.RelativePath[(slash + 1)..];
+            var name = Path.GetFileNameWithoutExtension(fileName);
+            var ext = Path.GetExtension(fileName);
+
+            for (int n = 1; ; n++)
+            {
+                var suffix = n == 1 ? $" (konflikt {stamp})" : $" (konflikt {stamp} {n})";
+                var candidate = $"{dir}{name}{suffix}{ext}";
+                if (!taken.Contains(candidate) &&
+                    !File.Exists(Path.Combine(leftPath, candidate)) &&
+                    !File.Exists(Path.Combine(rightPath, candidate)))
+                {
+                    taken.Add(candidate);
+                    item.ConflictCopyRelativePath = candidate;
+                    break;
+                }
+            }
         }
     }
 
@@ -591,9 +648,68 @@ public class SyncEngine : ISyncEngine
         var errors = new List<string>();
 
         var actionItems = plan.Items.Where(i => i.RequiresAction).ToList();
+
         int totalActions = actionItems.Count;
         int processedActions = 0;
         long totalBytesToTransfer = plan.TotalBytesToTransfer;
+
+        async Task<long> CopyWithProgressAsync(SyncItem item, string src, string dst, string? trashPath, bool leftToRight)
+        {
+            var phase = leftToRight ? "Kopiowanie (Lewa ➡️ Prawa)..." : "Kopiowanie (Prawa ➡️ Lewa)...";
+            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, trashPath, bytesInFile =>
+            {
+                var totalNow = totalBytesTransferred + bytesInFile;
+                var elapsedSec = stopwatch.Elapsed.TotalSeconds;
+                var speed = elapsedSec > 0 ? totalNow / elapsedSec : 0;
+
+                progress?.Report(new SyncProgressReport
+                {
+                    Phase = phase,
+                    CurrentItemPath = item.RelativePath,
+                    ProcessedItems = processedActions,
+                    TotalItems = totalActions,
+                    BytesTransferred = totalNow,
+                    TotalBytes = totalBytesToTransfer,
+                    BytesPerSecond = speed
+                });
+            }, ct);
+            totalBytesTransferred += transferred;
+            return transferred;
+        }
+
+        // Older version: renamed to the conflict copy on its side, then copied to the other side;
+        // newer version: copied over to the freed name. Nothing is overwritten, so no trash is needed.
+        async Task ExecuteKeepBothAsync(SyncItem item)
+        {
+            var copyRel = item.ConflictCopyRelativePath
+                ?? throw new InvalidOperationException("Brak nazwy kopii konfliktu w planie.");
+            bool leftNewer = item.KeepBothLeftIsNewer;
+            var newerRoot = leftNewer ? plan.ResolvedLeftPath : plan.ResolvedRightPath;
+            var olderRoot = leftNewer ? plan.ResolvedRightPath : plan.ResolvedLeftPath;
+            var olderPath = Path.Combine(olderRoot, item.RelativePath);
+            var olderCopyPath = Path.Combine(olderRoot, copyRel);
+
+            File.Move(olderPath, olderCopyPath);
+            try
+            {
+                item.BytesTransferred = await CopyWithProgressAsync(item, Path.Combine(newerRoot, item.RelativePath), olderPath, null, leftNewer);
+            }
+            catch
+            {
+                // Put the older version back - otherwise the next run would see it as deleted on this side.
+                try
+                {
+                    if (!File.Exists(olderPath)) File.Move(olderCopyPath, olderPath);
+                }
+                catch (Exception restoreEx)
+                {
+                    SyncLog.Error($"Nie przywrócono '{olderPath}' z kopii konfliktu '{olderCopyPath}'.", restoreEx);
+                }
+                throw;
+            }
+
+            item.BytesTransferred += await CopyWithProgressAsync(item, olderCopyPath, Path.Combine(newerRoot, copyRel), null, !leftNewer);
+        }
 
         var now = DateTime.Now;
         var trash = job.UseTrash ? new SyncTrash(now) : null;
@@ -615,6 +731,14 @@ public class SyncEngine : ISyncEngine
                 {
                     switch (item.Action)
                     {
+                        case SyncActionType.KeepBoth:
+                        {
+                            await ExecuteKeepBothAsync(item);
+                            copiedCount += 2;
+                            item.Status = ItemSyncStatus.Completed;
+                            break;
+                        }
+
                         case SyncActionType.CopyLeftToRight:
                         case SyncActionType.CopyRightToLeft:
                         {
@@ -623,28 +747,7 @@ public class SyncEngine : ISyncEngine
                             var src = Path.Combine(leftToRight ? plan.ResolvedLeftPath : plan.ResolvedRightPath, item.RelativePath);
                             var dst = Path.Combine(dstRoot, item.RelativePath);
                             var trashPath = trash != null && File.Exists(dst) ? trash.GetTrashPath(dstRoot, item.RelativePath) : null;
-                            var phase = leftToRight ? "Kopiowanie (Lewa ➡️ Prawa)..." : "Kopiowanie (Prawa ➡️ Lewa)...";
-
-                            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, trashPath, bytesInFile =>
-                            {
-                                var totalNow = totalBytesTransferred + bytesInFile;
-                                var elapsedSec = stopwatch.Elapsed.TotalSeconds;
-                                var speed = elapsedSec > 0 ? totalNow / elapsedSec : 0;
-
-                                progress?.Report(new SyncProgressReport
-                                {
-                                    Phase = phase,
-                                    CurrentItemPath = item.RelativePath,
-                                    ProcessedItems = processedActions,
-                                    TotalItems = totalActions,
-                                    BytesTransferred = totalNow,
-                                    TotalBytes = totalBytesToTransfer,
-                                    BytesPerSecond = speed
-                                });
-                            }, ct);
-
-                            totalBytesTransferred += transferred;
-                            item.BytesTransferred = transferred;
+                            item.BytesTransferred = await CopyWithProgressAsync(item, src, dst, trashPath, leftToRight);
                             copiedCount++;
                             item.Status = ItemSyncStatus.Completed;
                             break;
@@ -901,6 +1004,12 @@ public class SyncEngine : ISyncEngine
 
             case SyncActionType.CopyRightToLeft when completed && item.RightFile != null:
                 return CreateEntry(item.RelativePath, item.RightFile, true, true);
+
+            case SyncActionType.KeepBoth when completed:
+            {
+                var newer = item.KeepBothLeftIsNewer ? item.LeftFile : item.RightFile;
+                return newer == null ? null : CreateEntry(item.RelativePath, newer, true, true);
+            }
 
             case SyncActionType.DeleteLeft when completed:
             case SyncActionType.DeleteRight when completed:

@@ -46,10 +46,10 @@ public class SyncPlan
     public int LeftToRightCount => Items.Count(i => i.Action == SyncActionType.CopyLeftToRight);
     public int RightToLeftCount => Items.Count(i => i.Action == SyncActionType.CopyRightToLeft);
     public int DeleteCount => Items.Count(i => i.Action is SyncActionType.DeleteLeft or SyncActionType.DeleteRight);
+    public int KeepBothCount => Items.Count(i => i.Action == SyncActionType.KeepBoth);
     public int SkippedCount => Items.Count(i => i.Action == SyncActionType.Skipped);
 
     public long TotalBytesToTransfer => Items
-        .Where(i => i.Action is SyncActionType.CopyLeftToRight or SyncActionType.CopyRightToLeft)
         .Sum(i => i.TotalBytes);
 
     public bool HasConflicts => ConflictCount > 0;

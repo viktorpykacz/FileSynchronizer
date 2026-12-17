@@ -59,6 +59,7 @@ public class SyncItemViewModel : ObservableObject
         SyncActionType.DeleteRight => "❌",
         SyncActionType.DeleteLeft => "❌",
         SyncActionType.Conflict => "⚠️",
+        SyncActionType.KeepBoth => "📑",
         SyncActionType.InSync => "✔️",
         SyncActionType.Skipped => "⏭️",
         _ => "❓"
@@ -71,6 +72,7 @@ public class SyncItemViewModel : ObservableObject
         SyncActionType.DeleteRight => "Usuń z celu ❌",
         SyncActionType.DeleteLeft => "Usuń ze źródła ❌",
         SyncActionType.Conflict => "KONFLIKT ⚠️",
+        SyncActionType.KeepBoth => "Zachowaj obie 📑",
         SyncActionType.InSync => "Identyczny ✔️",
         SyncActionType.Skipped => "Pominięty",
         _ => "Błąd"
