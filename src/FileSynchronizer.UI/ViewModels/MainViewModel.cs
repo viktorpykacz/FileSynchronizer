@@ -257,6 +257,7 @@ public class MainViewModel : ObservableObject, IDisposable
             case nameof(JobViewModel.RightPath):
             case nameof(JobViewModel.Direction):
             case nameof(JobViewModel.DeleteOrphanFilesOnTarget):
+            case nameof(JobViewModel.UseTrash): // changes the free-space check of the plan
                 if (vm == SelectedJob)
                 {
                     _planGeneration++;

@@ -54,6 +54,13 @@ public static class FileScanner
                     // Folder patterns like ".git/*" also apply to nested folders (e.g. "project/.git"),
                     // consistently with file patterns like "Thumbs.db" which match at any depth.
                     var subRel = GetRelativePath(rootDir.FullName, subDir.FullName);
+
+                    // The engine's own folder (trash) at the root is never synchronized.
+                    if (string.Equals(subRel, SyncTrash.MetaFolderName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     if (!PatternMatcher.MatchesAny(subRel + "/", excludePatterns) &&
                         !PatternMatcher.MatchesAny(subDir.Name + "/", excludePatterns))
                     {

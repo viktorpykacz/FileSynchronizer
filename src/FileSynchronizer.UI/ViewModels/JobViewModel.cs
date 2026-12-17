@@ -145,6 +145,19 @@ public class JobViewModel : ObservableObject
         }
     }
 
+    public bool UseTrash
+    {
+        get => Model.UseTrash;
+        set
+        {
+            if (Model.UseTrash != value)
+            {
+                Model.UseTrash = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public string? TargetUsbVolumeSerial
     {
         get => Model.TargetUsbVolumeSerial;

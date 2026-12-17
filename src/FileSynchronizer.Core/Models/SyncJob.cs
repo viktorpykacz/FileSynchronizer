@@ -98,4 +98,14 @@ public class SyncJob
     /// Safe copy writes to a temporary file before replacing target to avoid data corruption on sudden disconnect.
     /// </summary>
     public bool UseSafeAtomicCopy { get; set; } = true;
+
+    /// <summary>
+    /// Deleted and overwritten files are moved to "&lt;side&gt;/.sync/Kosz/&lt;run&gt;/" instead of being lost.
+    /// </summary>
+    public bool UseTrash { get; set; } = true;
+
+    /// <summary>
+    /// Trash runs older than this many days are removed at the next sync (0 = keep forever).
+    /// </summary>
+    public int TrashRetentionDays { get; set; } = 30;
 }

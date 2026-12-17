@@ -261,6 +261,9 @@
                             <CheckBox IsChecked="{Binding SelectedJob.DeleteOrphanFilesOnTarget}" VerticalAlignment="Center" Visibility="{Binding SelectedJob.IsOneWayBackup, Converter={StaticResource BoolToVisConverter}}">
                                 <TextBlock Text="🗑️ Usuwaj z celu pliki skasowane ze źródła (kopia lustrzana)" Foreground="{StaticResource TextSecondary}" FontSize="12" />
                             </CheckBox>
+                            <CheckBox IsChecked="{Binding SelectedJob.UseTrash}" VerticalAlignment="Center" Margin="20,0,0,0" ToolTip="Usunięte i nadpisane pliki trafiają do folderu .sync\Kosz po danej stronie i są kasowane po 30 dniach.">
+                                <TextBlock Text="♻️ Kosz zamiast trwałego usuwania" Foreground="{StaticResource TextSecondary}" FontSize="12" />
+                            </CheckBox>
                         </StackPanel>
                     </Grid>
                 </Border>

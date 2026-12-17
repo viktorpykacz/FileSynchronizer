@@ -59,7 +59,8 @@ public class DiskSpaceTests : IDisposable
         LeftPath = _leftDir,
         RightPath = _rightDir,
         Direction = SyncDirection.OneWayBackup,
-        UseSafeAtomicCopy = atomic
+        UseSafeAtomicCopy = atomic,
+        UseTrash = false // space accounting without trash; with trash see TrashTests
     };
 
     [Fact]

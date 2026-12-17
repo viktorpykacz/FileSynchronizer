@@ -195,7 +195,7 @@ public class SyncEngine : ISyncEngine
             warnings.Add(deletionReason);
         }
 
-        warnings.AddRange(CheckFreeSpace(items, leftPath, rightPath, job.UseSafeAtomicCopy));
+        warnings.AddRange(CheckFreeSpace(items, leftPath, rightPath, job.UseSafeAtomicCopy, job.UseTrash));
 
         return new SyncPlan
         {
@@ -244,8 +244,9 @@ public class SyncEngine : ISyncEngine
     /// new one is fully written (peak = new size), an in-place copy truncates it first (peak = growth).
     /// Both sides are checked independently (two sides on one volume are not summed).
     /// </summary>
-    private List<string> CheckFreeSpace(IEnumerable<SyncItem> items, string leftPath, string rightPath, bool atomicCopy)
+    private List<string> CheckFreeSpace(IEnumerable<SyncItem> items, string leftPath, string rightPath, bool atomicCopy, bool useTrash)
     {
+        // With the trash on, deleted and overwritten files are only moved within the same volume and keep their space.
         long leftRunning = 0, leftPeak = 0, rightRunning = 0, rightPeak = 0;
 
         foreach (var item in items)
@@ -253,15 +254,15 @@ public class SyncEngine : ISyncEngine
             switch (item.Action)
             {
                 case SyncActionType.CopyLeftToRight when item.LeftFile != null:
-                    Account(ref rightRunning, ref rightPeak, item.LeftFile.Size, item.RightFile?.Size ?? 0);
+                    Account(ref rightRunning, ref rightPeak, item.LeftFile.Size, useTrash ? 0 : item.RightFile?.Size ?? 0);
                     break;
                 case SyncActionType.CopyRightToLeft when item.RightFile != null:
-                    Account(ref leftRunning, ref leftPeak, item.RightFile.Size, item.LeftFile?.Size ?? 0);
+                    Account(ref leftRunning, ref leftPeak, item.RightFile.Size, useTrash ? 0 : item.LeftFile?.Size ?? 0);
                     break;
-                case SyncActionType.DeleteRight:
+                case SyncActionType.DeleteRight when !useTrash:
                     rightRunning -= item.RightFile?.Size ?? 0;
                     break;
-                case SyncActionType.DeleteLeft:
+                case SyncActionType.DeleteLeft when !useTrash:
                     leftRunning -= item.LeftFile?.Size ?? 0;
                     break;
             }
@@ -555,7 +556,7 @@ public class SyncEngine : ISyncEngine
                 $"Synchronizacja wstrzymana - wymaga potwierdzenia usuwania. {plan.DeletionConfirmationReason}");
         }
 
-        var spaceProblems = CheckFreeSpace(plan.Items, plan.ResolvedLeftPath, plan.ResolvedRightPath, job.UseSafeAtomicCopy);
+        var spaceProblems = CheckFreeSpace(plan.Items, plan.ResolvedLeftPath, plan.ResolvedRightPath, job.UseSafeAtomicCopy, job.UseTrash);
         if (spaceProblems.Count > 0)
         {
             throw new IOException(string.Join(" ", spaceProblems));
@@ -592,6 +593,14 @@ public class SyncEngine : ISyncEngine
         int processedActions = 0;
         long totalBytesToTransfer = plan.TotalBytesToTransfer;
 
+        var now = DateTime.Now;
+        var trash = job.UseTrash ? new SyncTrash(now) : null;
+        if (totalActions > 0)
+        {
+            SyncTrash.CleanUp(plan.ResolvedLeftPath, job.TrashRetentionDays, now);
+            SyncTrash.CleanUp(plan.ResolvedRightPath, job.TrashRetentionDays, now);
+        }
+
         try
         {
             foreach (var item in actionItems)
@@ -608,11 +617,13 @@ public class SyncEngine : ISyncEngine
                         case SyncActionType.CopyRightToLeft:
                         {
                             bool leftToRight = item.Action == SyncActionType.CopyLeftToRight;
+                            var dstRoot = leftToRight ? plan.ResolvedRightPath : plan.ResolvedLeftPath;
                             var src = Path.Combine(leftToRight ? plan.ResolvedLeftPath : plan.ResolvedRightPath, item.RelativePath);
-                            var dst = Path.Combine(leftToRight ? plan.ResolvedRightPath : plan.ResolvedLeftPath, item.RelativePath);
+                            var dst = Path.Combine(dstRoot, item.RelativePath);
+                            var trashPath = trash != null && File.Exists(dst) ? trash.GetTrashPath(dstRoot, item.RelativePath) : null;
                             var phase = leftToRight ? "Kopiowanie (Lewa ➡️ Prawa)..." : "Kopiowanie (Prawa ➡️ Lewa)...";
 
-                            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, bytesInFile =>
+                            var transferred = await CopyFileSafelyAsync(src, dst, job.UseSafeAtomicCopy, trashPath, bytesInFile =>
                             {
                                 var totalNow = totalBytesTransferred + bytesInFile;
                                 var elapsedSec = stopwatch.Elapsed.TotalSeconds;
@@ -644,8 +655,15 @@ public class SyncEngine : ISyncEngine
                             var target = Path.Combine(root, item.RelativePath);
                             if (File.Exists(target))
                             {
-                                ClearReadOnly(target);
-                                File.Delete(target);
+                                if (trash != null)
+                                {
+                                    SyncTrash.MoveFile(target, trash.GetTrashPath(root, item.RelativePath));
+                                }
+                                else
+                                {
+                                    ClearReadOnly(target);
+                                    File.Delete(target);
+                                }
                                 deletedCount++;
                             }
                             item.Status = ItemSyncStatus.Completed;
@@ -725,6 +743,7 @@ public class SyncEngine : ISyncEngine
         string sourcePath,
         string targetPath,
         bool useAtomic,
+        string? trashPathForExisting,
         Action<long> progressCallback,
         CancellationToken ct)
     {
@@ -747,12 +766,28 @@ public class SyncEngine : ISyncEngine
 
         string tempTargetPath = useAtomic ? $"{targetPath}{TempFileMarker}{Guid.NewGuid():N}" : targetPath;
 
+        // Old version of the target moved to the trash; restored if the copy does not complete.
+        string? trashedOldVersion = null;
+        void MoveExistingToTrash()
+        {
+            if (trashPathForExisting != null && File.Exists(targetPath))
+            {
+                SyncTrash.MoveFile(targetPath, trashPathForExisting);
+                trashedOldVersion = trashPathForExisting;
+            }
+        }
+
         long fileTransferred = 0;
         byte[] buffer = new byte[CopyBufferSize];
         var reportTimer = Stopwatch.StartNew();
 
         try
         {
+            if (!useAtomic)
+            {
+                MoveExistingToTrash();
+            }
+
             await using (var srcStream = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             await using (var dstStream = new FileStream(tempTargetPath, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize, FileOptions.Asynchronous))
             {
@@ -780,7 +815,9 @@ public class SyncEngine : ISyncEngine
 
             if (useAtomic)
             {
-                // Single replace operation - the target is never missing, even if the process dies here.
+                // Single replace operation - the target is never missing, even if the process dies here
+                // (with the trash on, the old version is moved away just before, on the same volume).
+                MoveExistingToTrash();
                 File.Move(tempTargetPath, targetPath, overwrite: true);
             }
         }
@@ -789,6 +826,15 @@ public class SyncEngine : ISyncEngine
             if (useAtomic && File.Exists(tempTargetPath))
             {
                 try { File.Delete(tempTargetPath); } catch { }
+            }
+            if (trashedOldVersion != null)
+            {
+                try
+                {
+                    if (!useAtomic && File.Exists(targetPath)) File.Delete(targetPath); // partial copy
+                    if (!File.Exists(targetPath)) File.Move(trashedOldVersion, targetPath);
+                }
+                catch { }
             }
             throw;
         }
