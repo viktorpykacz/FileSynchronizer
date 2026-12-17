@@ -15,19 +15,6 @@ public record DriveDeviceInfo
     public bool IsReady { get; init; }
 
     public string DisplayName => string.IsNullOrWhiteSpace(VolumeName)
-        ? $"{RootPath} ({FormatBytes(AvailableFreeSpace)} wolne z {FormatBytes(TotalSize)})"
-        : $"{VolumeName} ({RootPath}) [{FormatBytes(AvailableFreeSpace)} wolne]";
-
-    private static string FormatBytes(long bytes)
-    {
-        string[] suffixes = { "B", "KB", "MB", "GB", "TB" };
-        int counter = 0;
-        decimal number = bytes;
-        while (Math.Round(number / 1024) >= 1)
-        {
-            number /= 1024;
-            counter++;
-        }
-        return $"{number:n1} {suffixes[counter]}";
-    }
+        ? $"{RootPath} ({ByteFormatter.Format(AvailableFreeSpace)} wolne z {ByteFormatter.Format(TotalSize)})"
+        : $"{VolumeName} ({RootPath}) [{ByteFormatter.Format(AvailableFreeSpace)} wolne]";
 }

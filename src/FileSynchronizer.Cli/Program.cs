@@ -6,6 +6,39 @@ using FileSynchronizer.Core.Services;
 using FileSynchronizer.Core.State;
 
 Console.OutputEncoding = Encoding.UTF8;
+
+var cli = CliArguments.Parse(args);
+if (cli.Mode == CliMode.Help)
+{
+    if (!string.IsNullOrEmpty(cli.Error))
+    {
+        Console.ForegroundColor = ConsoleColor.Red;
+        Console.WriteLine(cli.Error);
+        Console.ResetColor();
+        Console.WriteLine();
+        Environment.ExitCode = CliExitCodes.Usage;
+    }
+    else
+    {
+        Environment.ExitCode = CliExitCodes.Success;
+    }
+
+    Console.WriteLine(CliArguments.UsageText);
+    return;
+}
+
+if (cli.Mode == CliMode.Run)
+{
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        cts.Cancel();
+    };
+    Environment.ExitCode = await RunNonInteractiveAsync(cli, cts.Token);
+    return;
+}
+
 Console.ForegroundColor = ConsoleColor.Cyan;
 Console.WriteLine("=================================================");
 Console.WriteLine("   🚀 FileSynchronizer Core & USB Engine CLI    ");
@@ -88,6 +121,137 @@ while (true)
             Console.WriteLine("Nieznana opcja, spróbuj ponownie.");
             break;
     }
+}
+
+static async Task<int> RunNonInteractiveAsync(CliArguments cli, CancellationToken ct = default)
+{
+    var jobManager = new JobManager();
+    try
+    {
+        await jobManager.LoadJobsAsync(ct);
+    }
+    catch (Exception ex)
+    {
+        WriteNonInteractiveError($"Błąd podczas wczytywania zadań: {ex.Message}");
+        return CliExitCodes.Errors;
+    }
+
+    var job = JobSelector.Find(jobManager.GetAllJobs(), cli.JobSelector ?? string.Empty, out var findError);
+    if (job == null)
+    {
+        WriteNonInteractiveError(findError ?? "Nie znaleziono zadania.");
+        return CliExitCodes.JobNotFound;
+    }
+
+    using var usbWatcher = new UsbDeviceWatcher();
+    var stateStore = new JsonSyncStateStore();
+    var syncEngine = new SyncEngine(usbWatcher, stateStore);
+
+    Console.WriteLine($"Analiza zadania '{job.Name}' ({job.Id})...");
+
+    SyncPlan plan;
+    try
+    {
+        plan = await syncEngine.AnalyzeAsync(job, progress: null, ct);
+    }
+    catch (Exception ex)
+    {
+        WriteNonInteractiveError($"Błąd podczas analizy zadania '{job.Name}': {ex.Message}");
+        return CliExitCodes.Errors;
+    }
+
+    foreach (var warning in plan.Warnings)
+    {
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        Console.WriteLine($"Ostrzeżenie: {warning}");
+        Console.ResetColor();
+    }
+
+    Console.WriteLine(
+        $"Plan synchronizacji '{job.Name}': plików={plan.TotalItemsCount}, akcje={plan.ActionRequiredCount} " +
+        $"(L->R={plan.LeftToRightCount}, R->L={plan.RightToLeftCount}, usuń={plan.DeleteCount}), " +
+        $"zsynchronizowane={plan.InSyncCount}, konflikty={plan.ConflictCount}, " +
+        $"rozmiar={ByteFormatter.Format(plan.TotalBytesToTransfer)}.");
+
+    if (cli.DryRun)
+    {
+        var plannedItems = plan.Items.Where(i => i.RequiresAction || i.IsConflict).ToList();
+        if (plannedItems.Count == 0)
+        {
+            Console.WriteLine("Tryb --dry-run: wszystkie pliki są zsynchronizowane, brak akcji do wykonania.");
+        }
+        else
+        {
+            Console.WriteLine($"Szczegóły zaplanowanych akcji ({plannedItems.Count}):");
+            foreach (var item in plannedItems)
+            {
+                Console.WriteLine($"  {item.ActionIcon} {item.RelativePath} ({item.StatusDescription})");
+            }
+        }
+
+        return CliExitCodes.Success;
+    }
+
+    if (plan.RequiresDeletionConfirmation)
+    {
+        if (!cli.AssumeYes)
+        {
+            WriteNonInteractiveError(
+                $"Wymagane potwierdzenie usuwania: {plan.DeletionConfirmationReason} Podaj opcję --yes, aby potwierdzić.");
+            return CliExitCodes.ConfirmationRequired;
+        }
+
+        plan.DeletionsConfirmed = true;
+        Console.WriteLine($"Potwierdzono usuwanie ({plan.DeleteCount} plików) za pomocą opcji --yes.");
+    }
+
+    Console.WriteLine($"Wykonywanie synchronizacji zadania '{job.Name}'...");
+
+    SyncResult result;
+    try
+    {
+        result = await syncEngine.ExecuteAsync(job, plan, progress: null, ct);
+        await jobManager.UpdateJobAsync(job, ct);
+    }
+    catch (Exception ex)
+    {
+        WriteNonInteractiveError($"Błąd podczas wykonywania zadania '{job.Name}': {ex.Message}");
+        return CliExitCodes.Errors;
+    }
+
+    if (!result.Success || result.ErrorsCount > 0)
+    {
+        WriteNonInteractiveError(
+            $"Zadanie '{job.Name}' zakończone z błędami ({result.ErrorsCount} błędów, skopiowano={result.FilesCopied}, usunięto={result.FilesDeleted}, czas={result.Duration.TotalSeconds:0.00}s).");
+        foreach (var err in result.Errors)
+        {
+            WriteNonInteractiveError($"  Błąd: {err}");
+        }
+
+        return CliExitCodes.Errors;
+    }
+
+    if (plan.ConflictCount > 0)
+    {
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        Console.WriteLine(
+            $"Zadanie '{job.Name}' wykonane z pominiętymi konfliktami: konflikty={plan.ConflictCount}, skopiowano={result.FilesCopied} ({ByteFormatter.Format(result.TotalBytesTransferred)}), usunięto={result.FilesDeleted}, czas={result.Duration.TotalSeconds:0.00}s.");
+        Console.ResetColor();
+        return CliExitCodes.Conflicts;
+    }
+
+    Console.ForegroundColor = ConsoleColor.Green;
+    Console.WriteLine(
+        $"Zadanie '{job.Name}' zakończone pomyślnie w {result.Duration.TotalSeconds:0.00}s: skopiowano={result.FilesCopied} ({ByteFormatter.Format(result.TotalBytesTransferred)}), usunięto={result.FilesDeleted}.");
+    Console.ResetColor();
+    return CliExitCodes.Success;
+}
+
+static void WriteNonInteractiveError(string message)
+{
+    Console.ForegroundColor = ConsoleColor.Red;
+    Console.WriteLine(message);
+    Console.ResetColor();
 }
 
 static void ShowConnectedDrives(IUsbDeviceWatcher watcher)
@@ -272,7 +436,7 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     Console.WriteLine($"  ❌ Usuń:                {plan.DeleteCount}");
     Console.WriteLine($"  ✔️ Już zsynchronizowane: {plan.InSyncCount}");
     Console.WriteLine($"  ⚠️ Konflikty:           {plan.ConflictCount}");
-    Console.WriteLine($"Rozmiar do przesłania:   {FormatBytes(plan.TotalBytesToTransfer)}");
+    Console.WriteLine($"Rozmiar do przesłania:   {ByteFormatter.Format(plan.TotalBytesToTransfer)}");
     Console.ResetColor();
 
     if (plan.ActionRequiredCount == 0)
@@ -333,7 +497,7 @@ static async Task RunJobInteractiveAsync(IJobManager jobManager, ISyncEngine syn
     {
         Console.ForegroundColor = ConsoleColor.Green;
         Console.WriteLine($"\n🎉 Synchronizacja zakończona pomyślnie w {result.Duration.TotalSeconds:0.00}s!");
-        Console.WriteLine($"   Skopiowano: {result.FilesCopied} plików ({FormatBytes(result.TotalBytesTransferred)})");
+        Console.WriteLine($"   Skopiowano: {result.FilesCopied} plików ({ByteFormatter.Format(result.TotalBytesTransferred)})");
         Console.WriteLine($"   Usunięto:   {result.FilesDeleted} plików");
         Console.ResetColor();
     }
@@ -436,15 +600,3 @@ static void ListenUsbEvents(IUsbDeviceWatcher watcher)
     Console.WriteLine("Zakończono nasłuchiwanie.");
 }
 
-static string FormatBytes(long bytes)
-{
-    string[] suffixes = { "B", "KB", "MB", "GB", "TB" };
-    int counter = 0;
-    decimal number = bytes;
-    while (Math.Round(number / 1024) >= 1)
-    {
-        number /= 1024;
-        counter++;
-    }
-    return $"{number:n1} {suffixes[counter]}";
-}

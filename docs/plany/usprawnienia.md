@@ -2,7 +2,7 @@
 
 Status: plan, 2026-12-17. Poprawki z przeglądu (12 błędów, m.in. utrata danych przy konfliktach w trybie 2-kierunkowym) są zrobione w katalogu roboczym i czekają na commit; to jest **warunek startu** dla zleceń Gemini (worktree widzi tylko zatwierdzony kod).
 
-Stan 2026-12-17: zrobione A1, A2, A4, C1, C2, C3 (81 testów od Gemini; 122 testy łącznie).
+Stan 2026-12-17: zrobione A1, A2, A3, A4, B5, C1, C2, C3, C5 (148 testów od Gemini; 198 testów łącznie).
 
 Stany: `[ ]` do zrobienia, `[~]` w trakcie (gałąź), `[?]` czeka na odbiór, `[x]` przyjęte na `main`. Wykonawca: **C** = Claude, **G** = Gemini (`tools/zlec-gemini.mjs`, zasady w `docs/orkiestracja.md`).
 
@@ -14,7 +14,7 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 | A1 | [x] | C | **Jedna instancja aplikacji** (nazwany `Mutex`; druga instancja przywraca okno pierwszej). Dziś dwie instancje = dwa niezależne auto-synce tego samego zadania naraz, a blokada w silniku działa tylko w obrębie procesu. | `UI/Program.cs`, `UI/MainWindow.xaml.cs` |
 | A6 | [ ] | C | **CLI a auto-sync UI**: CLI też uruchamia `UsbAutoSyncService`, więc CLI i UI razem nadal mogą synchronizować to samo zadanie naraz. Wspólny nazwany mutex „właściciela auto-sync” (CLI bez niego tylko ręczne zadania) albo blokada per zadanie między procesami. | `Cli/Program.cs`, `Services/UsbAutoSyncService.cs` |
 | A2 | [x] | C | **Ochrona przed masowym usuwaniem w kopii 1-kierunkowej**: pusty folder źródłowy przy `DeleteOrphanFilesOnTarget` albo plan usuwający > 50% plików celu → ostrzeżenie w `SyncPlan.Warnings`, a w UI/auto-sync wymagane potwierdzenie (auto-sync pomija takie zadanie i powiadamia). | `Engine/SyncEngine.cs`, `Services/UsbAutoSyncService.cs`, `MainViewModel.cs`, testy |
-| A3 | [ ] | C | **Kosz zamiast trwałego usuwania**: usuwane i nadpisywane pliki trafiają do `.sync/Kosz/<data>/<ścieżka>` po tej samej stronie (wzorzec `.sync/*` jest już w wykluczeniach), z czyszczeniem po N dniach (ustawienie zadania, domyślnie 30). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs`, testy |
+| A3 | [x] | C | **Kosz zamiast trwałego usuwania**: usuwane i nadpisywane pliki trafiają do `.sync/Kosz/<data>/<ścieżka>` po tej samej stronie (wzorzec `.sync/*` jest już w wykluczeniach), z czyszczeniem po N dniach (ustawienie zadania, domyślnie 30). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs`, testy |
 | A4 | [x] | C | **Sprawdzenie wolnego miejsca** przed wykonaniem (`TotalBytesToTransfer` per strona vs `AvailableFreeSpace`), błąd zamiast zapełnienia pendrive'a w połowie. | `Engine/SyncEngine.cs`, testy |
 | A5 | [ ] | C | Opcjonalna **weryfikacja po skopiowaniu** (xxHash64 źródła vs kopii tymczasowej przed podmianą). | `Engine/SyncEngine.cs`, `Models/SyncJob.cs` |
 
@@ -26,7 +26,7 @@ Najpierw to, co chroni pliki użytkownika. Wszystko w silniku, więc robi Claude
 | B2 | [ ] | C | **Polityka `KeepBoth`**: przegrywająca wersja zapisana jako `nazwa (konflikt 2026-12-17 1430).ext` obok, obie strony dostają obie wersje. | `Engine/SyncEngine.cs`, `Models/SyncEnums.cs`, testy |
 | B3 | [ ] | C | **Ustawienia zadania w UI**: polityka konfliktów, metoda porównania, lista wykluczeń/włączeń (edytowalna lista), bezpieczna kopia. Dziś dostępne tylko przez edycję `jobs.json`. | `MainWindow.xaml`, `JobViewModel.cs` |
 | B4 | [ ] | C | **Puste foldery**: tworzenie po drugiej stronie i usuwanie folderów, które opustoszały po synchronizacji. | `Engine/FileScanner.cs`, `Engine/SyncEngine.cs`, testy |
-| B5 | [ ] | G | **CLI bez interakcji** do Harmonogramu zadań Windows: `FileSynchronizer.Cli --run "<nazwa lub id>" [--yes] [--dry-run]`, kod wyjścia 0/1/2 (ok / błędy / konflikty). Parser argumentów jako osobna czysta klasa w Core + testy. | `Core/Services/CliArguments.cs` (nowy), `Cli/Program.cs`, `tests/.../CliArgumentsTests.cs` |
+| B5 | [x] | G | **CLI bez interakcji** do Harmonogramu zadań Windows: `FileSynchronizer.Cli --run "<nazwa lub id>" [--yes] [--dry-run]`, kod wyjścia 0/1/2 (ok / błędy / konflikty). Parser argumentów jako osobna czysta klasa w Core + testy. | `Core/Services/CliArguments.cs` (nowy), `Cli/Program.cs`, `tests/.../CliArgumentsTests.cs` |
 | B6 | [ ] | C | Filtr tabeli planu: „tylko akcje”, „tylko konflikty”, wyszukiwanie po ścieżce. | `MainWindow.xaml`, `MainViewModel.cs` |
 | B7 | [ ] | C | Opcjonalny autostart z Windows zminimalizowany do zasobnika (HKCU\…\Run), przełącznik w UI. | `UI/…` |
 
@@ -39,7 +39,7 @@ Tu jest najwięcej pracy dla Gemini: dużo pisania według istniejącego wzoru, 
 | C2 | [x] | G | Testy `UsbPathResolver.TryConvertPathToUsbUri` / `GetFriendlyDisplayPath`, `PatternMatcher` (wzorce `**`, `?`, foldery zagnieżdżone, `$RECYCLE.BIN/*`) i `JobManager` (wczytanie, uszkodzony plik → kopia `.corrupt-*`). | nowe pliki w `tests/` |
 | C3 | [x] | G | Testy wykonania: anulowanie w trakcie (zapisana historia dla skopiowanych), plik tylko do odczytu w celu, brak pozostałości `.synctmp_` po błędzie, zachowanie znaczników czasu. | nowy plik w `tests/` |
 | C4 | [ ] | C→G | **Logowanie zamiast pustych `catch`**: Claude dodaje mały interfejs logowania w Core i podpina go w UI (`App.Log`) i CLI; Gemini według wzoru zamienia ~15 pustych `catch { }` w Core na wpis do logu. | C: `Core/Diagnostics/ISyncLog.cs`, kompozycja; G: pliki Core bez `SyncEngine.cs`/`State/` |
-| C5 | [ ] | G | Jedna funkcja `FormatBytes` w Core (`Models/ByteFormatter.cs`) zamiast trzech kopii; poprawka zakresu (> 1024 TB). | `DriveDeviceInfo.cs`, `Cli/Program.cs`, `Common/Converters.cs`, nowy plik, test |
+| C5 | [x] | G | Jedna funkcja `FormatBytes` w Core (`Models/ByteFormatter.cs`) zamiast trzech kopii; poprawka zakresu (> 1024 TB). | G: `Models/ByteFormatter.cs`, `DriveDeviceInfo.cs`, `Common/Converters.cs`, test; C: `Cli/Program.cs`, `MainViewModel.cs` po odbiorze |
 | C6 | [ ] | C | Wspólna kompozycja serwisów (`SyncServices.Create()` w Core) zamiast ręcznego składania w `MainViewModel` i `Cli/Program.cs`. | Core, `MainViewModel.cs`, `Cli/Program.cs` |
 | C7 | [ ] | C | GitHub Actions: `dotnet build` + `dotnet test` na `windows-latest` dla PR i `main`. | `.github/workflows/ci.yml` |
 | C8 | [ ] | C | Wydajność dużych folderów: hashowanie równoległe (ograniczone do 2–4 wątków, osobno na dysk), progres skanowania co N plików zamiast co folder. | `Engine/…` |

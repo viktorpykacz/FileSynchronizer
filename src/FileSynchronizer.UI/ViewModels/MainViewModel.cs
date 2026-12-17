@@ -108,7 +108,7 @@ public class MainViewModel : ObservableObject, IDisposable
     public int PlanActionsCount => PlanItems.Count(i => i.RequiresAction);
     public int PlanConflictsCount => PlanItems.Count(i => i.IsConflict);
     public int PlanInSyncCount => PlanItems.Count(i => i.Action == SyncActionType.InSync);
-    public string PlanSizeFormatted => FormatBytes(_currentPlan?.TotalBytesToTransfer ?? 0);
+    public string PlanSizeFormatted => ByteFormatter.Format(_currentPlan?.TotalBytesToTransfer ?? 0);
     public bool HasPlan => _currentPlan != null && PlanItems.Count > 0;
     public bool CanSync => HasPlan && !_planExecuted && PlanActionsCount > 0 && !_isBusy;
     public bool CanAnalyze => HasSelectedJob && !_isBusy;
@@ -669,20 +669,6 @@ public class MainViewModel : ObservableObject, IDisposable
         {
             action();
         }
-    }
-
-    private static string FormatBytes(long bytes)
-    {
-        if (bytes <= 0) return "0 B";
-        string[] suffixes = { "B", "KB", "MB", "GB", "TB" };
-        int counter = 0;
-        decimal number = bytes;
-        while (Math.Round(number / 1024) >= 1)
-        {
-            number /= 1024;
-            counter++;
-        }
-        return $"{number:n1} {suffixes[counter]}";
     }
 
     public void Dispose()
