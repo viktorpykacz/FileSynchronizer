@@ -2,7 +2,7 @@
 
 Status: plan, 2026-12-17. Poprawki z przeglądu (12 błędów, m.in. utrata danych przy konfliktach w trybie 2-kierunkowym) są zrobione w katalogu roboczym i czekają na commit; to jest **warunek startu** dla zleceń Gemini (worktree widzi tylko zatwierdzony kod).
 
-Stan 2026-12-17: zrobione A1, A2, A3, A4, B1, B2, B3, B5, C1, C2, C3, C4, C5, C7 (153 testy od Gemini; 220 testów łącznie).
+Stan 2026-12-17: zrobione A1–A6, B1–B7, C1–C8 (237 testów łącznie); zostaje D1.
 
 Stany: `[ ]` do zrobienia, `[~]` w trakcie (gałąź), `[?]` czeka na odbiór, `[x]` przyjęte na `main`. Wykonawca: **C** = Claude, **G** = Gemini (`tools/zlec-gemini.mjs`, zasady w `docs/orkiestracja.md`).
 
@@ -42,7 +42,7 @@ Tu jest najwięcej pracy dla Gemini: dużo pisania według istniejącego wzoru, 
 | C5 | [x] | G | Jedna funkcja `FormatBytes` w Core (`Models/ByteFormatter.cs`) zamiast trzech kopii; poprawka zakresu (> 1024 TB). | G: `Models/ByteFormatter.cs`, `DriveDeviceInfo.cs`, `Common/Converters.cs`, test; C: `Cli/Program.cs`, `MainViewModel.cs` po odbiorze |
 | C6 | [x] | C | Wspólna kompozycja serwisów (`SyncServices.Create()` w Core) zamiast ręcznego składania w `MainViewModel` i `Cli/Program.cs`. | Core, `MainViewModel.cs`, `Cli/Program.cs` |
 | C7 | [x] | C | GitHub Actions: `dotnet build` + `dotnet test` na `windows-latest` dla PR i `main`. | `.github/workflows/ci.yml` |
-| C8 | [ ] | C | Wydajność dużych folderów: hashowanie równoległe (ograniczone do 2–4 wątków, osobno na dysk), progres skanowania co N plików zamiast co folder. | `Engine/…` |
+| C8 | [x] | C | Wydajność dużych folderów: hashowanie równoległe (ograniczone do 2–4 wątków, osobno na dysk), progres skanowania co N plików zamiast co folder. | `Engine/…` |
 
 ## Etap D: dokumentacja
 

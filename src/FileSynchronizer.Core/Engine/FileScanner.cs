@@ -21,13 +21,26 @@ public static class FileScanner
     }
 
     /// <summary>Files plus every scanned (not excluded) folder below the root, as "a/b" relative paths.</summary>
-    public static async Task<(Dictionary<string, FileMetadata> Files, HashSet<string> Directories)> ScanAsync(
+    /// <remarks>Runs on the thread pool: enumerating a large tree must never block the caller (UI thread).</remarks>
+    public static Task<(Dictionary<string, FileMetadata> Files, HashSet<string> Directories)> ScanAsync(
         string rootPath,
         IReadOnlyList<string> excludePatterns,
         IReadOnlyList<string> includePatterns,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        Task.Run(() => Scan(rootPath, excludePatterns, includePatterns, progress, ct), ct);
+
+    /// <summary>Minimum time between progress messages - one per folder would flood the UI dispatcher.</summary>
+    private const int ProgressIntervalMs = 200;
+
+    private static (Dictionary<string, FileMetadata> Files, HashSet<string> Directories) Scan(
+        string rootPath,
+        IReadOnlyList<string> excludePatterns,
+        IReadOnlyList<string> includePatterns,
+        IProgress<string>? progress,
+        CancellationToken ct)
     {
+        var lastReport = System.Diagnostics.Stopwatch.StartNew();
         var result = new Dictionary<string, FileMetadata>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -52,7 +65,11 @@ public static class FileScanner
                 continue;
             }
 
-            progress?.Report($"Skanowanie: {currentDir.FullName}");
+            if (progress != null && lastReport.ElapsedMilliseconds >= ProgressIntervalMs)
+            {
+                progress.Report($"Skanowanie ({result.Count} plików): {currentDir.FullName}");
+                lastReport.Restart();
+            }
 
             // Enumerate subdirectories safely
             string? currentSubDirPath = null;

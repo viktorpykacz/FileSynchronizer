@@ -34,6 +34,9 @@ public class SyncEngine : ISyncEngine
     private readonly Func<string, long?> _freeSpaceProvider;
 
     /// <summary>Reads a written copy back for <see cref="SyncJob.VerifyAfterCopy"/> (replaced in tests).</summary>
+    /// <summary>Files hashed at the same time during analysis (2-4: more only thrashes a USB stick / HDD).</summary>
+    private static readonly int AnalysisParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+
     internal Func<string, CancellationToken, Task<string>> VerificationHasher { get; set; } = FileHasher.ComputeXxHash64Async;
 
     /// <summary>Where per-job cross-process locks live (null = no cross-process locking, e.g. in tests).</summary>
@@ -161,15 +164,22 @@ public class SyncEngine : ISyncEngine
             foreach (var k in snapshotEntries.Keys) allRelativePaths.Add(k);
         }
 
-        var items = new List<SyncItem>();
+        var orderedPaths = allRelativePaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+        var analyzed = new SyncItem[orderedPaths.Length];
         int processedCount = 0;
-        int totalToAnalyze = allRelativePaths.Count;
+        int totalToAnalyze = orderedPaths.Length;
 
-        foreach (var relPath in allRelativePaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        // Items are independent (each touches only its own FileMetadata), so comparisons that hash files run
+        // a few at a time; size/date comparisons are cheap either way. Order is kept by index.
+        var parallelOptions = new ParallelOptions
         {
-            ct.ThrowIfCancellationRequested();
-            processedCount++;
+            CancellationToken = ct,
+            MaxDegreeOfParallelism = job.CompareMethod == CompareMethod.SizeAndDate ? 1 : AnalysisParallelism
+        };
 
+        await Parallel.ForEachAsync(Enumerable.Range(0, orderedPaths.Length), parallelOptions, async (index, token) =>
+        {
+            var relPath = orderedPaths[index];
             leftFiles.TryGetValue(relPath, out var leftFile);
             rightFiles.TryGetValue(relPath, out var rightFile);
             snapshotEntries.TryGetValue(relPath, out var prevEntry);
@@ -183,27 +193,29 @@ public class SyncEngine : ISyncEngine
 
             if (job.Direction == SyncDirection.OneWayBackup)
             {
-                await AnalyzeOneWayBackupItemAsync(job, item, leftFile, rightFile, ct);
+                await AnalyzeOneWayBackupItemAsync(job, item, leftFile, rightFile, token);
             }
             else
             {
-                await AnalyzeTwoWaySyncItemAsync(job, item, leftFile, rightFile, prevEntry, ct);
+                await AnalyzeTwoWaySyncItemAsync(job, item, leftFile, rightFile, prevEntry, token);
             }
 
-            items.Add(item);
+            analyzed[index] = item;
 
-            if (processedCount % 100 == 0 || processedCount == totalToAnalyze)
+            int done = Interlocked.Increment(ref processedCount);
+            if (done % 100 == 0 || done == totalToAnalyze)
             {
                 progress?.Report(new SyncProgressReport
                 {
                     Phase = "Analiza...",
-                    ProcessedItems = processedCount,
+                    ProcessedItems = done,
                     TotalItems = totalToAnalyze,
                     CurrentItemPath = relPath
                 });
             }
-        }
+        });
 
+        var items = analyzed.ToList();
         ConflictCopyNames.Assign(items.Where(i => i.Action == SyncActionType.KeepBoth).ToList(), items, leftPath, rightPath, DateTime.Now);
 
         var folderActions = job.SyncFolders
