@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using FileSynchronizer.Core.Diagnostics;
 
 namespace FileSynchronizer.Core.State;
 
@@ -54,8 +55,10 @@ public class JsonSyncStateStore : ISyncStateStore
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            // A corrupt snapshot is treated as missing (the engine then has no history for this job).
+            SyncLog.Warn($"Uszkodzona historia synchronizacji '{path}' - zostanie pominięta.", ex);
             return null;
         }
     }
@@ -90,7 +93,10 @@ public class JsonSyncStateStore : ISyncStateStore
             {
                 File.Delete(path);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SyncLog.Warn($"Nie usunięto historii synchronizacji '{path}'.", ex);
+            }
         }
         return Task.CompletedTask;
     }

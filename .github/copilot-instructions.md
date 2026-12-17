@@ -10,6 +10,7 @@ You are an expert .NET 9 and WPF engineer assisting with the **FileSynchronizer*
 3. **Synchronization Safety**:
    - Always copy files through a temporary file (`.tmp`) before moving to destination with `File.Move(tempFile, destination, overwrite: true)`.
    - Preserve timestamps (`CreationTimeUtc`, `LastWriteTimeUtc`).
+   - Deleted and overwritten files go to the per-side trash (`SyncTrash`, `<root>/.sync/Kosz`) when `SyncJob.UseTrash` is on; plans that delete many files need `SyncPlan.DeletionsConfirmed`.
    - Honor glob exclude patterns (e.g., `*.tmp`, `Thumbs.db`, `.git/*`).
 4. **USB Drive Detection**:
    - USB storage devices are matched by `VolumeSerialNumber` or `VolumeLabel` via `UsbPathResolver` to be resilient to drive letter reassignments.

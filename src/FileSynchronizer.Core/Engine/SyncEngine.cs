@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using FileSynchronizer.Core.Devices;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Models;
 using FileSynchronizer.Core.State;
 
@@ -52,8 +53,9 @@ public class SyncEngine : ISyncEngine
             }
             return new DriveInfo(root).AvailableFreeSpace;
         }
-        catch
+        catch (Exception ex)
         {
+            SyncLog.Warn($"Nie można odczytać wolnego miejsca dla '{folder}' - sprawdzanie miejsca pominięte.", ex);
             return null;
         }
     }
@@ -825,7 +827,8 @@ public class SyncEngine : ISyncEngine
         {
             if (useAtomic && File.Exists(tempTargetPath))
             {
-                try { File.Delete(tempTargetPath); } catch { }
+                try { File.Delete(tempTargetPath); }
+                catch (Exception ex) { SyncLog.Warn($"Nie usunięto pliku tymczasowego '{tempTargetPath}'.", ex); }
             }
             if (trashedOldVersion != null)
             {
@@ -834,7 +837,10 @@ public class SyncEngine : ISyncEngine
                     if (!useAtomic && File.Exists(targetPath)) File.Delete(targetPath); // partial copy
                     if (!File.Exists(targetPath)) File.Move(trashedOldVersion, targetPath);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    SyncLog.Error($"Nie przywrócono poprzedniej wersji '{targetPath}' z kosza ('{trashedOldVersion}').", ex);
+                }
             }
             throw;
         }
@@ -865,9 +871,10 @@ public class SyncEngine : ISyncEngine
 
             await _stateStore.SaveSnapshotAsync(snapshot, ct);
         }
-        catch
+        catch (Exception ex)
         {
-            // Snapshot saving failure shouldn't fail the sync
+            // Snapshot saving failure shouldn't fail the sync - the next analysis just sees more differences.
+            SyncLog.Error($"Nie zapisano historii synchronizacji zadania '{job.Name}' ({job.Id}).", ex);
         }
     }
 

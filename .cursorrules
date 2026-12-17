@@ -8,4 +8,5 @@
 - Always implement two-phase synchronization: Diff/Plan first, then Execute.
 - All file write operations must be atomic (write to temp file, atomic overwrite) and preserve file metadata timestamps.
 - MVVM pattern in `FileSynchronizer.UI`: use `ObservableObject`, `RelayCommand`, and dispatch UI-bound changes with `Application.Current.Dispatcher`.
+- Deleted/overwritten files go to the per-side trash (`SyncTrash`, `<root>/.sync/Kosz`) when `SyncJob.UseTrash` is on; destructive plans need `SyncPlan.DeletionsConfirmed`.
 - When writing tests, use xUnit and test in isolated temporary directories.

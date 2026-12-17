@@ -20,6 +20,9 @@ public static class Program
             return;
         }
 
+        // Core diagnostics (swallowed errors in the scanner, USB watcher, stores...) go to app.log.
+        FileSynchronizer.Core.Diagnostics.SyncLog.Sink = App.LogFile;
+
         try
         {
             if (!Directory.Exists(appData)) Directory.CreateDirectory(appData);

@@ -83,4 +83,5 @@ Run from repository root:
   - Dispatch UI updates to `Application.Current.Dispatcher` when invoked from background threads.
 - **Testing**:
   - Unit tests use **xUnit**.
+  - Deleted and overwritten files go to the per-side trash (`SyncTrash`, `<root>/.sync/Kosz`) when `SyncJob.UseTrash` is on; plans that delete many files need `SyncPlan.DeletionsConfirmed`.
   - All file system tests must use isolated temporary directories and clean up afterwards via `IDisposable`.

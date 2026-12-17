@@ -38,7 +38,7 @@ FileSynchronizer/
 │   ├── FileSynchronizer.UI/            # Aplikacja Desktopowa WPF (Modern Dark UI, MVVM)
 │   └── FileSynchronizer.Cli/           # Narzędzie konsolowe / runner testowy
 └── tests/
-    └── FileSynchronizer.Core.Tests/    # Pakiet testów xUnit (25 testów)
+    └── FileSynchronizer.Core.Tests/    # Pakiet testów xUnit
 ```
 
 ---

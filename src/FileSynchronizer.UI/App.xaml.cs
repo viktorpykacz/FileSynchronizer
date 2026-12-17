@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using FileSynchronizer.Core.Diagnostics;
 
 namespace FileSynchronizer.UI;
 
@@ -13,16 +14,10 @@ public partial class App : Application
         "FileSynchronizer",
         "app.log");
 
-    public static void Log(string message)
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(LogPath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            File.AppendAllText(LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}\n");
-        }
-        catch { }
-    }
+    /// <summary>app.log - shared by the UI (<see cref="Log"/>) and Core (<see cref="SyncLog"/>), one writer with a lock.</summary>
+    public static FileSyncLog LogFile { get; } = new(LogPath);
+
+    public static void Log(string message) => LogFile.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}");
 
     protected override void OnStartup(StartupEventArgs e)
     {

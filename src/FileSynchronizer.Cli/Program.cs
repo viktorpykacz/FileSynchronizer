@@ -1,11 +1,16 @@
 using System.Text;
 using FileSynchronizer.Core.Devices;
+using FileSynchronizer.Core.Diagnostics;
 using FileSynchronizer.Core.Engine;
 using FileSynchronizer.Core.Models;
 using FileSynchronizer.Core.Services;
 using FileSynchronizer.Core.State;
 
 Console.OutputEncoding = Encoding.UTF8;
+
+// Core diagnostics (swallowed errors) go to a file - the console is for the user / Task Scheduler log.
+SyncLog.Sink = new FileSyncLog(Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FileSynchronizer", "cli.log"));
 
 var cli = CliArguments.Parse(args);
 if (cli.Mode == CliMode.Help)
