@@ -22,16 +22,15 @@ public partial class MainWindow : Window
             onRestoreRequested: RestoreWindow,
             onExitRequested: ExitApplicationFully);
 
-        Loaded += (s, e) =>
+        // Wired right away (not on Loaded): when started with Windows the window may never be shown,
+        // and auto-sync notifications must still reach the tray.
+        if (DataContext is MainViewModel vm)
         {
-            if (DataContext is MainViewModel vm)
+            vm.NotificationRequested += (sender, args) =>
             {
-                vm.NotificationRequested += (sender, args) =>
-                {
-                    _trayService.ShowNotification(args.Title, args.Message, args.IsError);
-                };
-            }
-        };
+                _trayService.ShowNotification(args.Title, args.Message, args.IsError);
+            };
+        }
     }
 
     protected override void OnClosing(CancelEventArgs e)

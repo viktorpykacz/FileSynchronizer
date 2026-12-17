@@ -46,13 +46,18 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- USB Live Status Indicator -->
-                <Border Grid.Column="1" Background="#1E293B" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="20" Padding="12,6" VerticalAlignment="Center">
+                <!-- USB Live Status Indicator + start with Windows -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox IsChecked="{Binding StartWithWindows}" VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="Program uruchomi się po zalogowaniu, ukryty w zasobniku, i będzie czekał na pendrive'y (automatyczna synchronizacja).">
+                    <TextBlock Text="Uruchamiaj z Windows" FontSize="12" Foreground="{StaticResource TextSecondary}" />
+                </CheckBox>
+                <Border Background="#1E293B" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="20" Padding="12,6" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Width="8" Height="8" Fill="{StaticResource AccentSuccess}" Margin="0,0,8,0" VerticalAlignment="Center" />
                         <TextBlock Text="Nasłuchiwanie USB aktywne" FontSize="12" Foreground="{StaticResource TextSecondary}" FontWeight="Medium" />
                     </StackPanel>
                 </Border>
+                </StackPanel>
             </Grid>
         </Border>
 

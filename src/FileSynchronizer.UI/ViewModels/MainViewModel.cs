@@ -69,6 +69,45 @@ public class MainViewModel : ObservableObject, IDisposable
     public bool IsAnalyzing => _isAnalyzing;
     public bool IsSyncing => _isSyncing;
 
+    /// <summary>Autostart entry in the user's Run key (read once, written on change).</summary>
+    private bool? _startWithWindows;
+
+    public bool StartWithWindows
+    {
+        get => _startWithWindows ??= ReadAutostart();
+        set
+        {
+            if (value == StartWithWindows) return;
+            try
+            {
+                Services.AutostartService.SetEnabled(value);
+                _startWithWindows = value;
+                StatusMessage = value
+                    ? "✅ FileSynchronizer będzie uruchamiany z Windows (w zasobniku)."
+                    : "Wyłączono uruchamianie z Windows.";
+            }
+            catch (Exception ex)
+            {
+                App.Log($"Autostart change failed: {ex}");
+                StatusMessage = $"❌ Nie udało się zmienić uruchamiania z Windows: {ex.Message}";
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    private static bool ReadAutostart()
+    {
+        try
+        {
+            return Services.AutostartService.IsEnabled();
+        }
+        catch (Exception ex)
+        {
+            App.Log($"Autostart read failed: {ex}");
+            return false;
+        }
+    }
+
     // ----- Plan table filter (B6): a filter on the default view the DataGrid binds to -----
 
     private ICollectionView? _planView;

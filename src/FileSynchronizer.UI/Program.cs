@@ -40,11 +40,20 @@ public static class Program
             instanceGuard.ActivationRequested += () =>
                 mainWindow.Dispatcher.InvokeAsync(mainWindow.BringToFront);
 
-            mainWindow.Show();
-            mainWindow.Activate();
-            File.AppendAllText(logFile, "[5] MainWindow shown and activated\n");
-
-            app.Run(mainWindow);
+            if (AutostartService.StartedInTray(Environment.GetCommandLineArgs()))
+            {
+                // Started with Windows: stay in the tray (USB watching and auto-sync run anyway).
+                app.MainWindow = mainWindow;
+                File.AppendAllText(logFile, "[5] Started hidden in the tray\n");
+                app.Run();
+            }
+            else
+            {
+                mainWindow.Show();
+                mainWindow.Activate();
+                File.AppendAllText(logFile, "[5] MainWindow shown and activated\n");
+                app.Run(mainWindow);
+            }
             File.AppendAllText(logFile, "[6] app.Run exited cleanly\n");
         }
         catch (Exception ex)
